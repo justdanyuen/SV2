@@ -7,21 +7,35 @@
 namespace surround_vis {
 
 inline constexpr int kFftBinCount  = 1024;
-inline constexpr int kChannelCount = 6;   // L, R, C, LFE, Ls, Rs
 inline constexpr int kGroupCount   = 6;   // Soprano, Mezzo, Alto, Tenor, Baritone, Bass
+
+// Bump whenever the shared layout changes, so older files get reset.
+// 0x535654 = v2 (fixed 5.1 slots), 0x535655 = v3 (per-slot channel layout).
+inline constexpr uint32_t kSharedMagic   = 0x535655;
+inline constexpr uint32_t kSharedVersion = 3;
+
+// Everything one instance publishes for its voice group.
+struct SlotData {
+  int           colorId{-1};
+  bool          enabled{false};
+  ChannelLayout layout;
+  float         rms[kMaxChannels]{};
+  float         fft[kFftBinCount]{};
+};
 
 struct alignas(64) GroupSlot {
   std::atomic<uint32_t> seqLock{0};
   int32_t  colorGroupId{-1};
   int32_t  enabled{0};
   uint32_t lastWriteMs{0};  // juce::Time::getMillisecondCounter() at last write
-  float    channelRms[kChannelCount]{};
+  ChannelLayout layout;     // which speaker each rms entry belongs to
+  float    channelRms[kMaxChannels]{};
   float    fftMagnitude[kFftBinCount]{};
 };
 
 struct SharedMemoryLayout {
-  uint32_t magic{0x535653};
-  uint32_t version{1};
+  uint32_t magic{kSharedMagic};
+  uint32_t version{kSharedVersion};
   uint8_t  _pad[56]{};
   GroupSlot slots[kGroupCount];
 };
@@ -53,11 +67,11 @@ public:
         file, juce::MemoryMappedFile::AccessMode::readWrite, false);
     if (!mappedFile->getData()) return false;
     layout = reinterpret_cast<SharedMemoryLayout*>(mappedFile->getData());
-    // Magic 0x535654 = SV2 v2 — bumped to force reset after index change
-    if (layout->magic != 0x535654) {
-      std::memset(layout, 0, sizeof(SharedMemoryLayout));
-      layout->magic   = 0x535654;
-      layout->version = 2;
+    // A file from an older build has a different layout: reset it.
+    if (layout->magic != kSharedMagic || layout->version != kSharedVersion) {
+      std::memset(static_cast<void*>(layout), 0, sizeof(SharedMemoryLayout));
+      layout->magic   = kSharedMagic;
+      layout->version = kSharedVersion;
     }
     return true;
   }
@@ -69,11 +83,7 @@ public:
 
   bool isOpen() const noexcept { return layout != nullptr; }
 
-  void writeSlot(int groupIndex,
-                 int colorId,
-                 bool isEnabled,
-                 const float (&rms)[kChannelCount],
-                 const float (&fft)[kFftBinCount]) {
+  void writeSlot(int groupIndex, const SlotData& data) {
     if (!layout) return;
     jassert(groupIndex >= 0 && groupIndex < kGroupCount);
     auto& slot = layout->slots[groupIndex];
@@ -83,19 +93,16 @@ public:
     auto seq = slot.seqLock.load(std::memory_order_relaxed);
     if (seq & 1u) seq++;  // force even if stuck odd
     slot.seqLock.store(seq + 1, std::memory_order_release);  // mark write start (odd)
-    slot.colorGroupId = colorId;
-    slot.enabled      = isEnabled ? 1 : 0;
+    slot.colorGroupId = data.colorId;
+    slot.enabled      = data.enabled ? 1 : 0;
     slot.lastWriteMs  = juce::Time::getMillisecondCounter();
-    std::memcpy(slot.channelRms,   rms, sizeof(rms));
-    std::memcpy(slot.fftMagnitude, fft, sizeof(fft));
+    slot.layout       = data.layout;
+    std::memcpy(slot.channelRms,   data.rms, sizeof(data.rms));
+    std::memcpy(slot.fftMagnitude, data.fft, sizeof(data.fft));
     slot.seqLock.store(seq + 2, std::memory_order_release);  // mark write done (even)
   }
 
-  bool readSlot(int groupIndex,
-                int&  outColorId,
-                bool& outEnabled,
-                float (&outRms)[kChannelCount],
-                float (&outFft)[kFftBinCount]) const {
+  bool readSlot(int groupIndex, SlotData& out) const {
     if (!layout) return false;
     jassert(groupIndex >= 0 && groupIndex < kGroupCount);
     const auto& slot = layout->slots[groupIndex];
@@ -108,13 +115,16 @@ public:
         juce::Thread::yield();
         continue;
       }
-      outColorId = slot.colorGroupId;
-      outEnabled = slot.enabled != 0;
+      out.colorId = slot.colorGroupId;
+      out.enabled = slot.enabled != 0;
       const uint32_t writeMs = slot.lastWriteMs;
-      std::memcpy(outRms, slot.channelRms,   sizeof(outRms));
-      std::memcpy(outFft, slot.fftMagnitude, sizeof(outFft));
+      out.layout  = slot.layout;
+      std::memcpy(out.rms, slot.channelRms,   sizeof(out.rms));
+      std::memcpy(out.fft, slot.fftMagnitude, sizeof(out.fft));
       const auto seq2 = slot.seqLock.load(std::memory_order_acquire);
       if (seq1 != seq2) continue;
+      // Never trust a count from the file beyond what we can hold.
+      out.layout.numChannels = juce::jlimit(0, kMaxChannels, out.layout.numChannels);
       if (writeMs == 0u) return false;
       const uint32_t now = juce::Time::getMillisecondCounter();
       if (now - writeMs > 5000u) return false;

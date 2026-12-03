@@ -26,6 +26,7 @@ add_executable(SV2Test
   source/SampleFifoTest.cpp
   source/MaskingDetectorTest.cpp
   source/AnalysisWindowTest.cpp
+  source/SpeakerLayoutTest.cpp
   ${CMAKE_SOURCE_DIR}/surround_visualizer/source/Parameters.cpp
 )
 

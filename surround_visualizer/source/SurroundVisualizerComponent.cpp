@@ -34,12 +34,14 @@ void SurroundVisualizerComponent::tick() {
           const float rate = tgt > cur ? 0.45f : 0.10f;
           return cur + (tgt - cur) * rate;
         };
-        g.dirRms[0] = rmsLerp(g.dirRms[0], snap.rms[0]);
-        g.dirRms[1] = rmsLerp(g.dirRms[1], snap.rms[1]);
-        g.dirRms[2] = rmsLerp(g.dirRms[2], snap.rms[2]);
-        g.dirRms[3] = rmsLerp(g.dirRms[3], snap.rms[4]);
-        g.dirRms[4] = rmsLerp(g.dirRms[4], snap.rms[5]);
-        g.lfeRms     = snap.rms[3];
+        if (!(g.layout == snap.layout)) {  // format changed: start fresh
+          g.layout = snap.layout;
+          g.chRms.fill(0.f);
+        }
+        for (int ch = 0; ch < g.layout.numChannels; ++ch)
+          g.chRms[static_cast<size_t>(ch)] =
+              rmsLerp(g.chRms[static_cast<size_t>(ch)], snap.rms[ch]);
+        g.lfeRms     = lfeRmsOf(snap.layout, snap.rms);
         g.lfeSmooth += (g.lfeRms - g.lfeSmooth) * 0.25f;
         // Peak hold — hold for 60 ticks (~1s at 60fps), then decay
         if (g.lfeSmooth >= g.lfePeak) {
@@ -54,9 +56,9 @@ void SurroundVisualizerComponent::tick() {
         // Slot stale — decay RMS toward zero so curve fades out cleanly.
         auto& g = groups[static_cast<size_t>(gi)];
         bool anyNonZero = false;
-        for (int ch = 0; ch < 5; ++ch) {
-          g.dirRms[ch] *= 0.92f;
-          if (g.dirRms[ch] > 0.0001f) anyNonZero = true;
+        for (auto& v : g.chRms) {
+          v *= 0.92f;
+          if (v > 0.0001f) anyNonZero = true;
         }
         g.lfeRms    *= 0.92f;
         g.lfeSmooth *= 0.92f;
@@ -101,6 +103,7 @@ void SurroundVisualizerComponent::generateTestData() {
     auto& g   = groups[static_cast<size_t>(gi)];
     g.enabled = true;
     g.colorId = gi;
+    g.layout  = ChannelLayout::fivePointOne();
 
     // Primary slow breath — each group breathes at a slightly different rate
     const float breath = 0.30f * std::sin(testPhase * 0.6f + static_cast<float>(gi) * 1.1f);
@@ -108,7 +111,7 @@ void SurroundVisualizerComponent::generateTestData() {
     // Secondary faster shimmer per channel for spatial movement
     for (int ch = 0; ch < 5; ++ch) {
       const float shimmer = 0.15f * std::sin(testPhase * 1.8f + static_cast<float>(gi) * 1.3f + static_cast<float>(ch) * 0.9f);
-      g.dirRms[ch] = juce::jlimit(0.05f, 1.f, baseRms[gi][ch] + breath + shimmer);
+      setTestDirection(g, ch, juce::jlimit(0.05f, 1.f, baseRms[gi][ch] + breath + shimmer));
     }
 
     // LFE pulses slower and more dramatically
@@ -158,7 +161,7 @@ void SurroundVisualizerComponent::paint(juce::Graphics& g) {
       const float breath = 0.28f * std::sin(t * 0.7f + static_cast<float>(gi) * 1.1f);
       for (int ch = 0; ch < 5; ++ch) {
         const float sh = 0.12f * std::sin(t * 2.1f + static_cast<float>(gi) * 1.3f + static_cast<float>(ch) * 0.9f);
-        grp.dirRms[ch] = juce::jlimit(0.05f, 1.f, baseDir[gi][ch] + breath + sh);
+        setTestDirection(grp, ch, juce::jlimit(0.05f, 1.f, baseDir[gi][ch] + breath + sh));
       }
       const float lp = 0.18f * std::sin(t * 0.4f + static_cast<float>(gi) * 0.7f);
       grp.lfeRms    = juce::jlimit(0.05f, 1.f, baseLfe[gi] + lp);
@@ -229,7 +232,7 @@ void SurroundVisualizerComponent::drawInto(juce::Graphics& g,
       const float breath = 0.28f * std::sin(t * 0.7f + static_cast<float>(gi) * 1.1f);
       for (int ch = 0; ch < 5; ++ch) {
         const float sh = 0.12f * std::sin(t * 2.1f + static_cast<float>(gi) * 1.3f + static_cast<float>(ch) * 0.9f);
-        grp.dirRms[ch] = juce::jlimit(0.05f, 1.f, baseDir[gi][ch] + breath + sh);
+        setTestDirection(grp, ch, juce::jlimit(0.05f, 1.f, baseDir[gi][ch] + breath + sh));
       }
       const float lp = 0.18f * std::sin(t * 0.4f + static_cast<float>(gi) * 0.7f);
       grp.lfeRms    = juce::jlimit(0.05f, 1.f, baseLfe[gi] + lp);
@@ -249,17 +252,30 @@ void SurroundVisualizerComponent::drawInto(juce::Graphics& g,
       groups[static_cast<size_t>(gi)].enabled = false;
   }
 
+  // Formats with height speakers (7.1.2, 7.1.4): the main curve shows the
+  // bed only and a small Height view, top right, shows the height layer
+  // (Justin chose this over folding heights into the main curve).
+  const bool heights = anyHeights();
+
   drawGrid          (g, cx, cy, maxR);
   drawSpeakers      (g, cx, cy, maxR);
   drawLfeZone       (g, cx, cy, maxR);
   drawLfeArcs       (g, cx, cy, maxR);
-  drawPolarCurves   (g, cx, cy, maxR);
+  drawPolarCurves   (g, cx, cy, maxR, heights ? Speakers::Bed : Speakers::All);
   drawListener      (g, cx, cy);
+  if (heights)
+    drawHeightMiniView(g, W);
   drawLfeMeterStrip (g, W, H);
 
   // Restore enabled flags
   for (int gi = 0; gi < kGroupCount; ++gi)
     groups[static_cast<size_t>(gi)].enabled = savedEnabled[gi];
+
+  // This instance's track format, top left (e.g. "Format: 7.1.4").
+  g.setColour(juce::Colour(0xff666677));
+  g.setFont(juce::Font(juce::FontOptions().withHeight(11.f)));
+  g.drawText("Format: " + layoutShortName(svProcessor.getChannelLayoutOfBus(true, 0)),
+             8, 6, 160, 14, juce::Justification::centredLeft);
 
   if (useTestData) {
     g.setColour(juce::Colour(0x88ffffff));
@@ -288,25 +304,135 @@ void SurroundVisualizerComponent::drawGrid(juce::Graphics& g,
 void SurroundVisualizerComponent::drawSpeakers(juce::Graphics& g,
                                                 float cx, float cy,
                                                 float maxR) const {
-  static const char* names[] = {"L","R","C","Ls","Rs"};
-  for (int i = 0; i < 5; ++i) {
-    const float a  = DIR_ANGLES[i];
-    const float sx = cx + std::cos(a) * (maxR + 22.f);
-    const float sy = cy + std::sin(a) * (maxR + 22.f);
+  for (const auto type : speakersToDraw()) {
+    const auto info = speakerInfoFor(type);
+    if (!info.known || info.isLfe || info.isHeight) continue;
 
-    g.setColour(juce::Colour(0xff2e2e3a));
-    g.fillEllipse(sx - 5.f, sy - 5.f, 10.f, 10.f);
-    g.setColour(juce::Colour(0xff444444));
-    g.drawEllipse(sx - 5.f, sy - 5.f, 10.f, 10.f, 0.5f);
+    const float a    = canvasAngle(info.azimuthDeg);
+    const float dist = maxR + 22.f;
+    const float sx   = cx + std::cos(a) * dist;
+    const float sy   = cy + std::sin(a) * dist;
+
+    {
+      g.setColour(juce::Colour(0xff2e2e3a));
+      g.fillEllipse(sx - 5.f, sy - 5.f, 10.f, 10.f);
+      g.setColour(juce::Colour(0xff444444));
+      g.drawEllipse(sx - 5.f, sy - 5.f, 10.f, 10.f, 0.5f);
+    }
 
     g.setColour(juce::Colour(0xff666666));
     g.setFont(juce::Font(juce::FontOptions().withHeight(12.f)));
     const bool above = std::sin(a) < -0.2f;
-    g.drawText(names[i],
+    g.drawText(info.label,
                static_cast<int>(sx) - 14,
                static_cast<int>(above ? sy - 18 : sy + 6),
                28, 14, juce::Justification::centred);
   }
+}
+
+void SurroundVisualizerComponent::drawHeightSpeakers(juce::Graphics& g,
+                                                      float cx, float cy,
+                                                      float ringR) const {
+  // Faint dotted ring where the height speakers sit.
+  juce::Path ring;
+  ring.addEllipse(cx - ringR, cy - ringR, ringR * 2.f, ringR * 2.f);
+  const float dashLen[] = {1.5f, 4.f};
+  juce::Path dotted;
+  juce::PathStrokeType(0.6f).createDashedStroke(dotted, ring, dashLen, 2);
+  g.setColour(juce::Colour(0xff2a2a38));
+  g.fillPath(dotted);
+
+  for (const auto type : speakersToDraw()) {
+    const auto info = speakerInfoFor(type);
+    if (!info.known || !info.isHeight) continue;
+    const float a  = canvasAngle(info.azimuthDeg);
+    const float sx = cx + std::cos(a) * ringR;
+    const float sy = cy + std::sin(a) * ringR;
+
+    // Height speakers are small hollow diamonds.
+    juce::Path d;
+    d.startNewSubPath(sx, sy - 5.f);
+    d.lineTo(sx + 5.f, sy);
+    d.lineTo(sx, sy + 5.f);
+    d.lineTo(sx - 5.f, sy);
+    d.closeSubPath();
+    g.setColour(juce::Colour(0xff14141c));
+    g.fillPath(d);
+    g.setColour(juce::Colour(0xff555566));
+    g.strokePath(d, juce::PathStrokeType(0.8f));
+
+    g.setColour(juce::Colour(0xff555566));
+    g.setFont(juce::Font(juce::FontOptions().withHeight(10.f)));
+    const bool above = std::sin(a) < -0.2f;
+    g.drawText(info.label,
+               static_cast<int>(sx) - 14,
+               static_cast<int>(above ? sy - 16 : sy + 5),
+               28, 12, juce::Justification::centred);
+  }
+}
+
+void SurroundVisualizerComponent::drawHeightMiniView(juce::Graphics& g, float W) const {
+  const float r  = 58.f;
+  const float cx = W - r - 34.f;
+  const float cy = r + 34.f;
+
+  g.setColour(juce::Colour(0xcc0a0a12));
+  g.fillRoundedRectangle(cx - r - 26.f, cy - r - 28.f, (r + 26.f) * 2.f, (r + 26.f) * 2.f + 4.f, 6.f);
+  g.setColour(juce::Colour(0xff2a2a38));
+  g.drawRoundedRectangle(cx - r - 26.f, cy - r - 28.f, (r + 26.f) * 2.f, (r + 26.f) * 2.f + 4.f, 6.f, 0.8f);
+  g.setColour(juce::Colour(0xff888899));
+  g.setFont(juce::Font(juce::FontOptions().withHeight(11.f)));
+  g.drawText("Height", static_cast<int>(cx) - 30, static_cast<int>(cy - r - 26.f),
+             60, 12, juce::Justification::centred);
+
+  g.setColour(juce::Colour(0xff1c1c24));
+  g.drawEllipse(cx - r, cy - r, r * 2.f, r * 2.f, 0.5f);
+  drawPolarCurves(g, cx, cy, r, Speakers::Heights, false);
+  drawHeightSpeakers(g, cx, cy, r + 6.f);
+  g.setColour(juce::Colour(0xffe0e0e0));
+  g.fillEllipse(cx - 3.f, cy - 3.f, 6.f, 6.f);
+}
+
+bool SurroundVisualizerComponent::anyHeights() const {
+  for (const auto type : speakersToDraw())
+    if (speakerInfoFor(type).isHeight) return true;
+  return false;
+}
+
+void SurroundVisualizerComponent::setGroupForPreview(int gi, const ChannelLayout& layout,
+                                                     const float* rms, float lfe) {
+  auto& grp     = groups[static_cast<size_t>(gi)];
+  grp.enabled   = layout.numChannels > 0;
+  grp.colorId   = gi;
+  grp.layout    = layout;
+  grp.chRms.fill(0.f);
+  for (int ch = 0; ch < layout.numChannels; ++ch)
+    grp.chRms[static_cast<size_t>(ch)] = rms[ch];
+  grp.lfeRms = grp.lfeSmooth = grp.lfePeak = lfe;
+  useTestData = false;
+}
+
+std::vector<juce::AudioChannelSet::ChannelType>
+SurroundVisualizerComponent::speakersToDraw() const {
+  std::vector<juce::AudioChannelSet::ChannelType> out;
+  const auto addLayout = [&out](const ChannelLayout& layout) {
+    for (int ch = 0; ch < layout.numChannels; ++ch) {
+      const auto t = layout.typeOf(ch);
+      if (std::find(out.begin(), out.end(), t) == out.end()) out.push_back(t);
+    }
+  };
+  for (const auto& grp : groups)
+    if (grp.enabled) addLayout(grp.layout);
+  // Always show this instance's own speakers, even before any audio.
+  addLayout(svProcessor.getChannelLayout());
+  if (out.empty()) addLayout(ChannelLayout::fivePointOne());
+  return out;
+}
+
+void SurroundVisualizerComponent::setTestDirection(GroupData& grp, int dir, float value) {
+  // 5.1 buffer order is L, R, C, LFE, Ls, Rs; test data comes as L, R, C, Ls, Rs.
+  static constexpr int kIndex[5] = {0, 1, 2, 4, 5};
+  grp.chRms[static_cast<size_t>(kIndex[dir])] = value;
 }
 
 void SurroundVisualizerComponent::drawLfeZone(juce::Graphics& g,
@@ -384,29 +510,21 @@ void SurroundVisualizerComponent::drawLfeArcs(juce::Graphics& g,
 
 void SurroundVisualizerComponent::drawPolarCurves(juce::Graphics& g,
                                                    float cx, float cy,
-                                                   float maxR) const {
+                                                   float maxR,
+                                                   Speakers which,
+                                                   bool labels) const {
   for (int gi = 0; gi < kGroupCount; ++gi) {
     const auto& grp = groups[static_cast<size_t>(gi)];
     if (!grp.enabled) continue;
+    if (which == Speakers::Heights && !grp.layout.hasHeights()) continue;
 
     const juce::Colour col = groupColour(grp.colorId);
     const float lfe        = grp.lfeSmooth;
 
     // Build raw level array around the circle
     float levels[POLAR_STEPS];
-    for (int deg = 0; deg < POLAR_STEPS; ++deg) {
-      const float ang = static_cast<float>(deg) * DEG;
-      float tw = 0.f, tl = 0.f;
-      for (int si = 0; si < 5; ++si) {
-        float diff = ang - DIR_ANGLES[si];
-        while (diff >  juce::MathConstants<float>::pi) diff -= juce::MathConstants<float>::twoPi;
-        while (diff < -juce::MathConstants<float>::pi) diff += juce::MathConstants<float>::twoPi;
-        const float w = juce::jmax(0.f, 1.f - std::abs(diff) / 1.4f);
-        tw += w;
-        tl += w * grp.dirRms[si];
-      }
-      levels[deg] = tw > 0.f ? tl / tw : 0.f;
-    }
+    for (int deg = 0; deg < POLAR_STEPS; ++deg)
+      levels[deg] = polarLevel(gi, static_cast<float>(deg) * DEG, which);
 
     // Smooth with a rolling average
     float smoothed[POLAR_STEPS];
@@ -442,6 +560,8 @@ void SurroundVisualizerComponent::drawPolarCurves(juce::Graphics& g,
     // Stroke
     g.setColour(col.withAlpha(0.80f + lfe * 0.18f));
     g.strokePath(curve, juce::PathStrokeType(1.5f));
+
+    if (!labels) continue;
 
     // Group label at dominant direction
     int domDeg = 0;
@@ -507,7 +627,11 @@ void SurroundVisualizerComponent::drawLfeMeterStrip(juce::Graphics& g,
   // "LFE Level" header text
   g.setColour(juce::Colour(0xff888899));
   g.setFont(juce::Font(juce::FontOptions().withHeight(11.f)));
-  g.drawText("LFE Level", static_cast<int>(padX),
+  bool anyLfe = false;
+  for (const auto type : speakersToDraw())
+    anyLfe = anyLfe || speakerInfoFor(type).isLfe;
+  g.drawText(anyLfe ? "LFE Level" : "LFE Level (no LFE channel in this format)",
+             static_cast<int>(padX),
              static_cast<int>(headerY),
              static_cast<int>(W - padX * 2.f),
              static_cast<int>(headerH),
@@ -571,17 +695,27 @@ juce::Colour SurroundVisualizerComponent::groupColour(int id) {
   return juce::Colours::white;
 }
 
-float SurroundVisualizerComponent::polarLevel(int gi, float ang) const {
+float SurroundVisualizerComponent::polarLevel(int gi, float ang, Speakers which) const {
+  // Weighted average of the speakers within 80 degrees of this direction.
+  // Height speakers count at their azimuth, as seen from above.
   const auto& grp = groups[static_cast<size_t>(gi)];
   float tw = 0.f, tl = 0.f;
-  for (int si = 0; si < 5; ++si) {
-    float diff = ang - DIR_ANGLES[si];
+  for (int ch = 0; ch < grp.layout.numChannels; ++ch) {
+    const auto info = grp.layout.speaker(ch);
+    if (!info.known || info.isLfe) continue;
+    if (which == Speakers::Bed     &&  info.isHeight) continue;
+    if (which == Speakers::Heights && !info.isHeight) continue;
+    float diff = ang - canvasAngle(info.azimuthDeg);
     while (diff >  juce::MathConstants<float>::pi) diff -= juce::MathConstants<float>::twoPi;
     while (diff < -juce::MathConstants<float>::pi) diff += juce::MathConstants<float>::twoPi;
     const float w = juce::jmax(0.f, 1.f - std::abs(diff) / 1.4f);
-    tw += w; tl += w * grp.dirRms[si];
+    tw += w; tl += w * grp.chRms[static_cast<size_t>(ch)];
   }
-  return tw > 0.f ? tl / tw : 0.f;
+  // Dividing by at least 0.5 lets the level fade out smoothly where speakers
+  // are sparse (mono, stereo) instead of cutting off hard at the edge of the
+  // 80-degree window. 0.5 is the lowest total weight anywhere in 5.1 and quad,
+  // so their curves are exactly as before.
+  return tl / juce::jmax(tw, 0.5f);
 }
 
 }  // namespace surround_vis

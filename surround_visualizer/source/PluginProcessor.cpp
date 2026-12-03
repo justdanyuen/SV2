@@ -10,13 +10,15 @@ public:
   static constexpr int kFftOrder = 11;
   static constexpr int kFftSize  = 1 << kFftOrder;  // 2048
 
-  FftAnalyzer(std::array<SampleFifo<float>, kChannelCount>& fifos,
+  FftAnalyzer(PluginProcessor& owner,
+              std::array<SampleFifo<float>, kMaxChannels>& fifos,
               SharedMemoryBridge& bridge,
               Parameters& params,
               std::atomic<int>& dbgGroup,
               std::atomic<bool>& dbgEn,
               std::atomic<int>& dbgCount)
       : juce::Thread("SV2 FFT"),
+        processor(owner),
         channelFifos(fifos),
         sharedMemory(bridge),
         parameters(params),
@@ -38,18 +40,23 @@ private:
   void run() override {
     juce::AudioBuffer<float> scratchBuf;
     std::array<float, kFftSize * 2> fftData{};
-    float rmsAccum[kChannelCount]{};
-    float rmsPeak[kChannelCount]{};
+    float rmsAccum[kMaxChannels]{};
+    float rmsPeak[kMaxChannels]{};
 
     while (!threadShouldExit()) {
       bool anyData = false;
+      const ChannelLayout layout = processor.getChannelLayout();
 
       // Clear FFT accumulation buffer before mixing channels
       std::fill(fftData.begin(), fftData.end(), 0.f);
       int fftContribCount = 0;
 
-      for (int ch = 0; ch < kChannelCount; ++ch) {
+      for (int ch = 0; ch < kMaxChannels; ++ch) {
         channelFifos[static_cast<size_t>(ch)].popAll(scratchBuf);
+        if (ch >= layout.numChannels) {  // drained, not part of this layout
+          rmsAccum[ch] = rmsPeak[ch] = 0.f;
+          continue;
+        }
         const int n = scratchBuf.getNumSamples();
         if (n == 0) continue;
         anyData = true;
@@ -65,10 +72,10 @@ private:
 
       // Mix the latest full window of every channel into the FFT buffer so
       // spatial placement (rear, center, surround) doesn't affect the
-      // spectrum. LFE (ch 3) excluded — sub content would skew the spectrum.
-      for (int ch = 0; ch < kChannelCount; ++ch) {
+      // spectrum. LFE channels are excluded — sub content would skew the spectrum.
+      for (int ch = 0; ch < layout.numChannels; ++ch) {
         const auto& win = analysisWindows[static_cast<size_t>(ch)];
-        if (ch == 3 || !win.hasAnyData()) continue;
+        if (layout.isLfe(ch) || !win.hasAnyData()) continue;
         const auto& samples = win.samples();
         for (size_t i = 0; i < samples.size(); ++i)
           fftData[i] += samples[i];
@@ -89,15 +96,15 @@ private:
       window.multiplyWithWindowingTable(fftData.data(), kFftSize);
       fft.performFrequencyOnlyForwardTransform(fftData.data());
 
-      float outFft[kFftBinCount]{};
+      SlotData out;
       const float normFactor = 4.f / static_cast<float>(kFftSize);
       for (int bin = 0; bin < kFftBinCount; ++bin)
-        outFft[bin] = fftData[static_cast<size_t>(bin)] * normFactor;
+        out.fft[bin] = fftData[static_cast<size_t>(bin)] * normFactor;
 
       // Apply analysis trim
       const float trimGain = juce::Decibels::decibelsToGain(
           parameters.analysisTrim.get());
-      for (auto& v : outFft)   v *= trimGain;
+      for (auto& v : out.fft)  v *= trimGain;
       for (auto& v : rmsAccum) v *= trimGain;
 
       const int groupId = groupIdFromChoiceIndex(parameters.voiceGroup.getIndex());
@@ -106,11 +113,15 @@ private:
       dbgLastGroupId.store(groupId, std::memory_order_relaxed);
       dbgLastEnabled.store(isEnabled, std::memory_order_relaxed);
       dbgWriteCount.fetch_add(1, std::memory_order_relaxed);
-      sharedMemory.writeSlot(groupId, groupId, isEnabled, rmsPeak, outFft);
+      out.colorId = groupId;
+      out.enabled = isEnabled;
+      out.layout  = layout;
+      std::copy(std::begin(rmsPeak), std::end(rmsPeak), std::begin(out.rms));
+      sharedMemory.writeSlot(groupId, out);
 
       // Apply peak hold with decay rather than resetting to zero
       // so quiet passages still show some level.
-      for (int ch = 0; ch < kChannelCount; ++ch) {
+      for (int ch = 0; ch < kMaxChannels; ++ch) {
         rmsPeak[ch] = juce::jmax(rmsAccum[ch], rmsPeak[ch] * 0.85f);
         rmsAccum[ch] = 0.f;
       }
@@ -119,8 +130,9 @@ private:
     }
   }
 
-  std::array<SampleFifo<float>, kChannelCount>& channelFifos;
-  std::array<AnalysisWindow<kFftSize>, kChannelCount> analysisWindows;
+  PluginProcessor& processor;
+  std::array<SampleFifo<float>, kMaxChannels>& channelFifos;
+  std::array<AnalysisWindow<kFftSize>, kMaxChannels> analysisWindows;
   SharedMemoryBridge& sharedMemory;
   Parameters&               parameters;
   std::atomic<int>&         dbgLastGroupId;
@@ -140,8 +152,9 @@ PluginProcessor::PluginProcessor()
               .withInput("Input",  juce::AudioChannelSet::stereo(), true)
               .withOutput("Output", juce::AudioChannelSet::stereo(), true)) {
   sharedMemory.open();
+  updateChannelLayout();
 
-  fftAnalyzer = std::make_unique<FftAnalyzer>(channelFifos, sharedMemory, parameters,
+  fftAnalyzer = std::make_unique<FftAnalyzer>(*this, channelFifos, sharedMemory, parameters,
                                                dbgLastGroupId, dbgLastEnabled, dbgWriteCount);
 }
 
@@ -158,13 +171,24 @@ bool PluginProcessor::isBusesLayoutSupported(const BusesLayout& layouts) const {
   const auto& in  = layouts.getMainInputChannelSet();
   const auto& out = layouts.getMainOutputChannelSet();
   if (in != out) return false;
-  return in == juce::AudioChannelSet::create5point1()
-      || in == juce::AudioChannelSet::stereo()
-      || in == juce::AudioChannelSet::mono();
+  return isSupportedLayout(in);
+}
+
+void PluginProcessor::numChannelsChanged() {
+  updateChannelLayout();
+}
+
+void PluginProcessor::updateChannelLayout() {
+  // JUCE has already converted the host's channel order (AAX, AU, VST3)
+  // into its own, so the channel types here are the truth for the buffer.
+  const auto layout = ChannelLayout::fromChannelSet(getChannelLayoutOfBus(true, 0));
+  const juce::SpinLock::ScopedLockType lock(layoutLock);
+  channelLayout = layout;
 }
 
 void PluginProcessor::prepareToPlay(double sampleRate, int maxBlockSize) {
   currentSampleRate.store(sampleRate, std::memory_order_relaxed);
+  updateChannelLayout();
   audioRunning.store(true, std::memory_order_relaxed);
   fftAnalyzer->setSampleRate(sampleRate);
   for (auto& fifo : channelFifos)
@@ -195,7 +219,7 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer,
   // Analysis only — audio passes through unmodified.
   if (!parameters.enabled.get()) return;
 
-  const int numChannels = std::min(buffer.getNumChannels(), kChannelCount);
+  const int numChannels = std::min(buffer.getNumChannels(), kMaxChannels);
   const int numSamples  = buffer.getNumSamples();
 
   for (int ch = 0; ch < numChannels; ++ch) {
@@ -206,9 +230,7 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer,
 }
 
 bool PluginProcessor::readGroupSnapshot(int groupIndex, GroupSnapshot& out) {
-  const bool valid = sharedMemory.readSlot(groupIndex,
-                                           out.colorId, out.enabled,
-                                           out.rms, out.fft);
+  const bool valid = sharedMemory.readSlot(groupIndex, out);
   // Store read-side debug for slot 2 (Alto) specifically
   if (groupIndex == 2) {
     dbgReadSlot   .store(groupIndex,  std::memory_order_relaxed);

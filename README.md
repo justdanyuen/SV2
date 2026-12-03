@@ -2,13 +2,13 @@
 
 # SV2 — Surround Vocal Spectrum Visualizer
 
-A real-time surround sound spatial and frequency visualizer plugin for choral and ensemble mixing in 5.1 surround sessions. Built with JUCE 8 as part of a Berklee College of Music culminating experience project.
+A real-time surround sound spatial and frequency visualizer plugin for choral and ensemble mixing in surround and Dolby Atmos bed sessions (stereo up to 7.1.4). Built with JUCE 8 as part of a Berklee College of Music culminating experience project.
 
 ---
 
 ## Overview
 
-SV2 is designed for mixing engineers and music directors working with choral or ensemble recordings in a 5.1 surround format. It provides two synchronized visualization windows:
+SV2 is designed for mixing engineers and music directors working with choral or ensemble recordings in surround, from stereo up to a 7.1.4 Atmos bed. It provides two synchronized visualization windows:
 
 - **Surround Field** — a polar visualization showing the spatial energy of each voice group around the listener, with LFE contribution displayed as concentric rings
 - **Frequency Spectrum** — a real-time spectrum analyzer (20Hz–10kHz) showing overlapping frequency curves per voice group with a summed master curve underneath
@@ -19,7 +19,8 @@ Up to six voice groups are supported — Soprano, Mezzo, Alto, Tenor, Baritone, 
 
 ## Features
 
-- 5.1 multichannel input bus (L, R, C, LFE, Ls, Rs)
+- Channel formats: mono, stereo, quad, 5.1, 7.1, 7.1.2 and 7.1.4. Each instance follows its track's format, and groups can use different formats in the same session
+- Height channels (7.1.2, 7.1.4) shown in a separate Height view on the Surround Field
 - Real-time polar surround field visualization with LFE rings
 - Real-time frequency spectrum with dB scaling, smoothed RTA ballistics and 1/6-octave curve smoothing
 - Per-group color coding: Soprano (purple), Mezzo (pink), Alto (blue), Tenor (teal), Baritone (amber), Bass (coral)
@@ -82,14 +83,14 @@ The tests cover the voice-group mapping, state save/restore, the shared-memory s
 ## Session Setup
 
 ### Logic Pro (Recommended)
-1. Create a 5.1 surround session
-2. Set up one Aux track per voice group routed to the 5.1 master bus
+1. Create a surround session (5.1, 7.1, or a 7.1.2 / 7.1.4 Atmos bed)
+2. Set up one Aux track per voice group routed to the surround master bus
 3. Insert **SV2** (Audio Units → WolfSound → SV2) on each Aux track
 4. Set the **"This instance:"** dropdown to the corresponding voice group
 5. Open one additional instance on the master bus or a monitoring track — this becomes the master viewer showing all groups simultaneously
 
 ### Pro Tools
-1. Create 5.1 Aux tracks per voice group
+1. Create surround Aux tracks per voice group (any supported format, e.g. 5.1 or 7.1.4)
 2. Insert **SV2.aaxplugin** on each track
 3. Set voice group assignment in the plugin UI
 4. Note: AAX builds require a Pro Tools Developer license for unsigned plugin loading
@@ -109,7 +110,7 @@ Alto Aux    → [SV2 Satellite, slot 2] ─┘
 
 The shared file lives in JUCE's temp directory: `~/Library/Caches/SV2/sv2_shared.bin` on macOS and `%TEMP%\sv2_shared.bin` on Windows.
 
-Each satellite instance writes its 6-channel RMS levels and 1024-bin FFT data to a memory-mapped file. The master instance reads all slots and renders the combined visualization. A sequence lock (seqlock) ensures thread-safe reads and writes without blocking the audio thread.
+Each satellite instance writes its channel layout, its per-channel RMS levels (up to 12 channels) and 1024-bin FFT data to a memory-mapped file. The master instance reads all slots and renders the combined visualization. A sequence lock (seqlock) ensures thread-safe reads and writes without blocking the audio thread.
 
 ---
 

@@ -24,7 +24,7 @@ void SpectrumVisualizerComponent::tick() {
       auto& g  = groups[static_cast<size_t>(gi)];
       g.enabled  = true;
       g.colorId  = snap.colorId;
-      g.lfeLevel = snap.rms[3];
+      g.lfeLevel = lfeRmsOf(snap.layout, snap.rms);
       for (int b = 0; b < kFftBinCount; ++b) {
         g.bins[b]        = snap.fft[b];
         // Attack fast (0.4f), decay slow (0.08f) — classic RTA ballistics.

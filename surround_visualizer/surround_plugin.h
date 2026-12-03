@@ -30,6 +30,7 @@ END_JUCE_MODULE_DECLARATION
 #include <deque>
 #include "include/Surround_Visualizer/SampleFifo.h"
 #include "include/Surround_Visualizer/AnalysisWindow.h"
+#include "include/Surround_Visualizer/SpeakerLayout.h"
 #include "include/Surround_Visualizer/SharedMemoryBridge.h"
 #include "include/Surround_Visualizer/Parameters.h"
 #include "include/Surround_Visualizer/JsonSerializer.h"

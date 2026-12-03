@@ -2,11 +2,6 @@
 
 namespace surround_vis {
 
-struct AnalysisData {
-  float rms[kChannelCount]{};
-  float fft[kFftBinCount]{};
-};
-
 class PluginProcessor : public juce::AudioProcessor {
 public:
   PluginProcessor();
@@ -18,6 +13,7 @@ public:
   using AudioProcessor::processBlock;
 
   bool isBusesLayoutSupported(const BusesLayout&) const override;
+  void numChannelsChanged() override;
 
   juce::AudioProcessorEditor* createEditor() override;
   bool hasEditor() const override;
@@ -39,12 +35,7 @@ public:
 
   [[nodiscard]] Parameters& getParameterRefs() noexcept { return parameters; }
 
-  struct GroupSnapshot {
-    int   colorId{-1};
-    bool  enabled{false};
-    float rms[kChannelCount]{};
-    float fft[kFftBinCount]{};
-  };
+  using GroupSnapshot = SlotData;
 
   bool readGroupSnapshot(int groupIndex, GroupSnapshot& out);
 
@@ -58,6 +49,12 @@ public:
 
   bool sharedMemoryIsOpen() const noexcept {
     return sharedMemory.isOpen();
+  }
+
+  // This instance's channel layout (the main bus), safe from any thread.
+  ChannelLayout getChannelLayout() const noexcept {
+    const juce::SpinLock::ScopedLockType lock(layoutLock);
+    return channelLayout;
   }
 
   // True once setStateInformation has been called at least once.
@@ -75,14 +72,22 @@ public:
 
   void reinitSlot(int groupId) {
     if (!sharedMemory.isOpen()) return;
-    float zeroRms[kChannelCount]{};
-    float zeroFft[kFftBinCount]{};
-    sharedMemory.writeSlot(groupId, groupId, true, zeroRms, zeroFft);
+    SlotData zero;
+    zero.colorId = groupId;
+    zero.enabled = true;
+    zero.layout  = getChannelLayout();
+    sharedMemory.writeSlot(groupId, zero);
   }
 
 private:
   Parameters parameters{*this};
-  std::array<SampleFifo<float>, kChannelCount> channelFifos;
+  std::array<SampleFifo<float>, kMaxChannels> channelFifos;
+
+  // Updated on the message thread when the host changes the bus layout,
+  // read by the analyzer thread. Copied under a spin lock (tiny struct).
+  void updateChannelLayout();
+  mutable juce::SpinLock layoutLock;
+  ChannelLayout channelLayout;
 
   class FftAnalyzer;
   std::unique_ptr<FftAnalyzer> fftAnalyzer;

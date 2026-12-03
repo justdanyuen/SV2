@@ -19,6 +19,10 @@ public:
   // Used when the editor calls this from its own paint() method.
   void drawInto(juce::Graphics& g, juce::Rectangle<int> bounds, uint8_t enabledMask = 0x3F);
 
+  // For mockup renders: feed a group directly, bypassing shared memory.
+  void setGroupForPreview(int groupIdx, const ChannelLayout& layout,
+                          const float* rms, float lfe);
+
 private:
 
   // -----------------------------------------------------------------------
@@ -28,7 +32,8 @@ private:
   struct GroupData {
     bool  enabled{false};
     int   colorId{-1};
-    float dirRms[5]{};   // L, R, C, Ls, Rs
+    ChannelLayout layout{ChannelLayout::fivePointOne()};
+    std::array<float, kMaxChannels> chRms{};  // smoothed, per layout channel
     float lfeRms{0.f};
     float lfeSmooth{0.f};
     float lfePeak{0.f};       // peak hold value
@@ -41,26 +46,36 @@ private:
   // -----------------------------------------------------------------------
   void drawGrid        (juce::Graphics&, float cx, float cy, float maxR) const;
   void drawSpeakers    (juce::Graphics&, float cx, float cy, float maxR) const;
+  void drawHeightSpeakers(juce::Graphics&, float cx, float cy, float ringR) const;
+  void drawHeightMiniView(juce::Graphics&, float W) const;
+  bool anyHeights() const;
   void drawLfeZone     (juce::Graphics&, float cx, float cy, float maxR) const;
   void drawLfeArcs     (juce::Graphics&, float cx, float cy, float maxR) const;
-  void drawPolarCurves (juce::Graphics&, float cx, float cy, float maxR) const;
+  enum class Speakers { All, Bed, Heights };
+  void drawPolarCurves (juce::Graphics&, float cx, float cy, float maxR,
+                        Speakers which = Speakers::All,
+                        bool labels = true) const;
   void drawListener    (juce::Graphics&, float cx, float cy) const;
   void drawLfeMeterStrip(juce::Graphics&, float W, float H) const;
 
   // Interpolated polar level for a group at a given angle (radians).
-  // Uses only the 5 directional channels — LFE excluded.
-  float polarLevel(int groupIdx, float angleRad) const;
+  // Uses every directional channel of the group's layout — LFE excluded.
+  float polarLevel(int groupIdx, float angleRad, Speakers which = Speakers::All) const;
+
+  // Test mode drives the five 5.1 directions: L, R, C, Ls, Rs.
+  static void setTestDirection(GroupData& grp, int dir, float value);
+
+  // Speakers to draw: the union of the layouts of every visible group,
+  // so a 7.1.4 Soprano and a 5.1 Bass both get their speakers shown.
+  std::vector<juce::AudioChannelSet::ChannelType> speakersToDraw() const;
 
   // Geometry — angles in radians, canvas convention (0=right, CW positive).
-  // C=12, R=~2, Rs=~4:30, Ls=~7:30, L=~9:30, LFE zone=6
+  // Speaker display azimuth 0 (front) is 12 o'clock, so canvas = 270 + az.
+  // In 5.1: C=12, R=~2, Rs=~4:30, Ls=~7:30, L=~9:30, LFE zone=6
   static constexpr float DEG = juce::MathConstants<float>::pi / 180.f;
-  static constexpr float DIR_ANGLES[5] = {
-      210.f * DEG,  // L
-      330.f * DEG,  // R
-      270.f * DEG,  // C
-      150.f * DEG,  // Ls
-       30.f * DEG,  // Rs
-  };
+  static float canvasAngle(float azimuthDeg) noexcept {
+    return (270.f + azimuthDeg) * DEG;
+  }
 
   static constexpr int POLAR_STEPS = 360;
   static constexpr int SMOOTH_HALF = 4;
