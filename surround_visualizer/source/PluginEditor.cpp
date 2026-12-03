@@ -145,6 +145,20 @@ void PluginEditor::buildControls() {
   };
   addAndMakeVisible(showAllButton);
 
+  // Masking toggle — highlights frequency collisions on the spectrum tab
+  maskingButton.setClickingTogglesState(true);
+  maskingButton.setToggleState(true, juce::dontSendNotification);
+  maskingButton.setTooltip("Highlight frequencies where voice groups compete at similar levels");
+  maskingButton.setColour(juce::TextButton::buttonColourId,   juce::Colour(0xff2a2a35));
+  maskingButton.setColour(juce::TextButton::buttonOnColourId, juce::Colour(0xff5a3a2a));
+  maskingButton.setColour(juce::TextButton::textColourOffId,  juce::Colour(0xff888888));
+  maskingButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xffE8A33D));
+  maskingButton.onClick = [this] {
+    spectrumView.setShowMasking(maskingButton.getToggleState());
+    repaint();
+  };
+  addChildComponent(maskingButton);
+
   // Hide All — disables all groups and clears solos
   hideAllButton.setColour(juce::TextButton::buttonColourId,
                           juce::Colour(0xff2a2a35));
@@ -247,6 +261,7 @@ void PluginEditor::switchTab(int index) {
                         index == 0 ? activeCol : inactiveCol);
   spectrumTab.setColour(juce::TextButton::buttonColourId,
                         index == 1 ? activeCol : inactiveCol);
+  maskingButton.setVisible(index == 1);
   repaint();
 }
 
@@ -369,6 +384,7 @@ void PluginEditor::resized() {
   instanceLabel   .setBounds(6,       ctrlY + 2, 88,  16);
   instanceSelector.setBounds(96,      ctrlY,     160, 22);
   showAllButton   .setBounds(W - 170, ctrlY,     80,  22);
+  maskingButton   .setBounds(W - 262, ctrlY,     84,  22);
   hideAllButton   .setBounds(W - 86,  ctrlY,     80,  22);
 
   // Per-group columns

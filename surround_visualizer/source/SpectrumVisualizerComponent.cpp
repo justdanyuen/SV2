@@ -211,8 +211,14 @@ void SpectrumVisualizerComponent::drawInto(juce::Graphics& g,
       groups[static_cast<size_t>(gi)].enabled = false;
   }
 
+  updateMasking();
+
   drawGrid  (g, plotArea);
   drawCurves(g, plotArea);
+  if (showMasking) {
+    drawMaskingCurves(g, plotArea);
+    drawMaskingLabel(g, plotArea);
+  }
   drawLegend(g, fb.withTop(fb.getBottom() - legendH));
 
   for (int gi = 0; gi < kGroupCount; ++gi)
@@ -351,6 +357,125 @@ void SpectrumVisualizerComponent::drawLegend(juce::Graphics& g,
                static_cast<int>(a.getHeight()),
                juce::Justification::centredLeft);
   }
+}
+
+// =========================================================================
+// Masking detection
+// =========================================================================
+namespace {
+const char* const kGroupNames[kGroupCount] = {
+    "Soprano", "Mezzo", "Alto", "Tenor", "Baritone", "Bass"};
+
+juce::Colour severityColour(float severity) {
+  // Amber for mild overlap through to red for a strong collision.
+  return juce::Colour(0xffE8A33D).interpolatedWith(juce::Colour(0xffE5484D),
+                                                   juce::jlimit(0.f, 1.f, severity));
+}
+
+juce::String formatHz(float hz) {
+  return hz >= 1000.f ? juce::String(hz / 1000.f, 1) + "k"
+                      : juce::String(juce::roundToInt(hz));
+}
+}  // namespace
+
+void SpectrumVisualizerComponent::updateMasking() {
+  if (!showMasking) { masking.reset(); return; }
+  std::array<const float*, kGroupCount> bins{};
+  for (int gi = 0; gi < kGroupCount; ++gi) {
+    const auto& grp = groups[static_cast<size_t>(gi)];
+    if (grp.enabled)
+      bins[static_cast<size_t>(gi)] = grp.smoothBins;
+  }
+  masking.update(bins, cachedSampleRate);
+}
+
+float SpectrumVisualizerComponent::freqToX(float hz, float areaX, float areaW) const {
+  const float minFreq = 20.f, maxFreq = 10000.f;
+  const float t = std::log10(juce::jmax(minFreq, hz) / minFreq) /
+                  std::log10(maxFreq / minFreq);
+  return areaX + areaW * juce::jlimit(0.f, 1.f, t);
+}
+
+float SpectrumVisualizerComponent::binToY(float linear, juce::Rectangle<float> a) const {
+  const float dB = juce::Decibels::gainToDecibels(juce::jlimit(0.00001f, 1.f, linear));
+  const float v  = juce::jlimit(0.f, 1.f, (dB + 80.f) / 80.f);
+  return a.getY() + a.getHeight() * (1.f - v);
+}
+
+// The colliding part of each involved group's curve glows in that group's
+// colour, with a small amber-to-red marker on the frequency axis.
+void SpectrumVisualizerComponent::drawMaskingCurves(juce::Graphics& g,
+                                                     juce::Rectangle<float> a) const {
+  const float binHz = static_cast<float>(cachedSampleRate) /
+                      (2.f * static_cast<float>(kFftBinCount));
+  for (const auto& band : masking.getBands()) {
+    if (band.severity < 0.05f) continue;
+    const int lo = juce::jmax(1, static_cast<int>(std::floor(band.lowHz / binHz)));
+    const int hi = juce::jmin(kFftBinCount - 1,
+                              static_cast<int>(std::ceil(band.highHz / binHz)));
+    for (int gi = 0; gi < kGroupCount; ++gi) {
+      if (!(band.groupMask & (1u << gi))) continue;
+      const auto& grp = groups[static_cast<size_t>(gi)];
+      if (!grp.enabled) continue;
+      juce::Path seg;
+      for (int b = lo; b <= hi; ++b) {
+        const float x = binToX(b, a.getX(), a.getWidth(), cachedSampleRate);
+        const float y = binToY(grp.smoothBins[b], a);
+        if (b == lo) seg.startNewSubPath(x, y); else seg.lineTo(x, y);
+      }
+      const auto col = groupColour(gi);
+      g.setColour(col.withAlpha(0.18f * band.severity));
+      g.strokePath(seg, juce::PathStrokeType(9.f, juce::PathStrokeType::curved,
+                                             juce::PathStrokeType::rounded));
+      g.setColour(col.brighter(0.4f).withAlpha(0.5f + 0.5f * band.severity));
+      g.strokePath(seg, juce::PathStrokeType(3.f, juce::PathStrokeType::curved,
+                                             juce::PathStrokeType::rounded));
+    }
+    const float x1 = freqToX(band.lowHz,  a.getX(), a.getWidth());
+    const float x2 = freqToX(band.highHz, a.getX(), a.getWidth());
+    g.setColour(severityColour(band.severity).withAlpha(0.4f + 0.6f * band.severity));
+    g.fillRect(juce::Rectangle<float>(x1 + 0.5f, a.getBottom() - 3.f, x2 - x1 - 1.f, 3.f));
+  }
+}
+
+// Names the worst collision, e.g. "Tenor + Baritone  160-250 Hz".
+void SpectrumVisualizerComponent::drawMaskingLabel(juce::Graphics& g,
+                                                    juce::Rectangle<float> a) const {
+  const auto& bands = masking.getBands();
+  int worst = -1;
+  for (int i = 0; i < MaskingDetector::kBandCount; ++i)
+    if (bands[static_cast<size_t>(i)].severity > 0.3f &&
+        (worst < 0 || bands[static_cast<size_t>(i)].severity > bands[static_cast<size_t>(worst)].severity))
+      worst = i;
+  if (worst < 0) return;
+
+  // Widen to neighbouring bands with the same groups, so the range reads naturally.
+  const uint8_t mask = bands[static_cast<size_t>(worst)].groupMask;
+  int lo = worst, hi = worst;
+  while (lo > 0 && bands[static_cast<size_t>(lo - 1)].groupMask == mask &&
+         bands[static_cast<size_t>(lo - 1)].severity > 0.3f) --lo;
+  while (hi < MaskingDetector::kBandCount - 1 && bands[static_cast<size_t>(hi + 1)].groupMask == mask &&
+         bands[static_cast<size_t>(hi + 1)].severity > 0.3f) ++hi;
+
+  juce::StringArray names;
+  for (int gi = 0; gi < kGroupCount; ++gi)
+    if (mask & (1u << gi)) names.add(kGroupNames[gi]);
+
+  const juce::String text = names.joinIntoString(" + ") + "   " +
+      formatHz(bands[static_cast<size_t>(lo)].lowHz) + "-" +
+      formatHz(bands[static_cast<size_t>(hi)].highHz) + " Hz";
+
+  const auto font = juce::Font(juce::FontOptions().withHeight(11.f));
+  g.setFont(font);
+  const float w = juce::GlyphArrangement::getStringWidth(font, text) + 22.f;
+  const auto box = juce::Rectangle<float>(a.getRight() - w - 6.f, a.getY() + 8.f, w, 18.f);
+  g.setColour(juce::Colour(0xdd16161c));
+  g.fillRoundedRectangle(box, 4.f);
+  const auto col = severityColour(bands[static_cast<size_t>(worst)].severity);
+  g.setColour(col);
+  g.fillEllipse(box.getX() + 7.f, box.getCentreY() - 3.f, 6.f, 6.f);
+  g.setColour(juce::Colour(0xffcccccc));
+  g.drawText(text, box.withTrimmedLeft(18.f).toNearestInt(), juce::Justification::centredLeft);
 }
 
 // =========================================================================

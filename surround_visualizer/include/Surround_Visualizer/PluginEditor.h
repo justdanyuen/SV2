@@ -28,6 +28,7 @@ private:
   // Global controls
   juce::TextButton showAllButton{"Show All"};
   juce::TextButton hideAllButton{"Hide All"};
+  juce::TextButton maskingButton{"Masking"};  // spectrum tab only
 
   SurroundVisualizerComponent surroundView;
   SpectrumVisualizerComponent spectrumView;

@@ -24,6 +24,7 @@ add_executable(SV2Test
   source/JsonSerializerTest.cpp
   source/SharedMemoryBridgeTest.cpp
   source/SampleFifoTest.cpp
+  source/MaskingDetectorTest.cpp
   ${CMAKE_SOURCE_DIR}/surround_visualizer/source/Parameters.cpp
 )
 

@@ -18,6 +18,10 @@ public:
   // Draw directly into a graphics context with explicit bounds.
   void drawInto(juce::Graphics& g, juce::Rectangle<int> bounds, uint8_t enabledMask = 0x3F);
 
+  // Makes the colliding parts of group curves glow (see MaskingDetector).
+  void setShowMasking(bool show) noexcept { showMasking = show; }
+  bool getShowMasking() const noexcept { return showMasking; }
+
 private:
 
   struct GroupData {
@@ -36,11 +40,19 @@ private:
   void drawGrid    (juce::Graphics&, juce::Rectangle<float> area) const;
   void drawCurves  (juce::Graphics&, juce::Rectangle<float> area) const;
   void drawLegend  (juce::Graphics&, juce::Rectangle<float> area) const;
+  void updateMasking();
+  void drawMaskingCurves(juce::Graphics&, juce::Rectangle<float> area) const;
+  void drawMaskingLabel (juce::Graphics&, juce::Rectangle<float> area) const;
+  float freqToX(float hz, float areaX, float areaW) const;
+  float binToY(float linear, juce::Rectangle<float> area) const;
 
   // Maps a linear bin index to an x position using a log frequency scale.
   float binToX(int bin, float areaX, float areaW, double sampleRate) const;
 
   static juce::Colour groupColour(int id);
+
+  MaskingDetector masking;
+  bool            showMasking{true};
 
   PluginProcessor& svProcessor;
   float testPhase{0.f};

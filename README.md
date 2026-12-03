@@ -27,6 +27,7 @@ Up to six voice groups are supported — Soprano, Mezzo, Alto, Tenor, Baritone, 
 - Additive solo — any combination of groups can be soloed simultaneously
 - Show All / Hide All global controls
 - Summed master EQ curve overlaid on spectrum view
+- Masking detection — where two or more voice groups compete at similar levels in a third-octave band, those parts of their curves glow, with an amber-to-red severity marker on the frequency axis and a label naming the worst collision
 - Cross-instance shared memory bridge — multiple plugin instances communicate in real-time
 - Stale slot detection with graceful curve decay on silence
 
@@ -119,6 +120,7 @@ Each satellite instance writes its 6-channel RMS levels and 1024-bin FFT data to
 | **This instance:** | Sets which voice group slot this instance writes to |
 | **Show All** | Makes all groups visible and clears solos |
 | **Hide All** | Hides all groups and clears solos |
+| **Masking** | (Spectrum tab) Turns the frequency-collision highlights on or off. Only visible groups are checked |
 | **show** (per group) | Toggles visibility of that group in both visualizers |
 | **S** (per group) | Additive solo — solos this group alongside any others already soloed |
 | Tab bar | Switches between Surround Field and Frequency Spectrum views |

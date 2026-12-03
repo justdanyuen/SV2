@@ -32,6 +32,7 @@ END_JUCE_MODULE_DECLARATION
 #include "include/Surround_Visualizer/SharedMemoryBridge.h"
 #include "include/Surround_Visualizer/Parameters.h"
 #include "include/Surround_Visualizer/JsonSerializer.h"
+#include "include/Surround_Visualizer/MaskingDetector.h"
 #include "include/Surround_Visualizer/PluginProcessor.h"
 #include "include/Surround_Visualizer/SurroundVisualizerComponent.h"
 #include "include/Surround_Visualizer/SpectrumVisualizerComponent.h"
