@@ -60,15 +60,19 @@ private:
         for (int i = 0; i < n; ++i) sumSq += data[i] * data[i];
         rmsAccum[ch] = std::sqrt(sumSq / static_cast<float>(n));
 
-        // Mix ALL active channels into FFT buffer so spatial placement
-        // (rear, center, surround) doesn't affect spectrum display.
-        // LFE (ch 3) excluded — sub content would skew the spectrum.
-        if (ch != 3) {
-          const int copyLen = std::min(n, kFftSize);
-          for (int i = 0; i < copyLen; ++i)
-            fftData[static_cast<size_t>(i)] += data[i];
-          ++fftContribCount;
-        }
+        analysisWindows[static_cast<size_t>(ch)].push(data, n);
+      }
+
+      // Mix the latest full window of every channel into the FFT buffer so
+      // spatial placement (rear, center, surround) doesn't affect the
+      // spectrum. LFE (ch 3) excluded — sub content would skew the spectrum.
+      for (int ch = 0; ch < kChannelCount; ++ch) {
+        const auto& win = analysisWindows[static_cast<size_t>(ch)];
+        if (ch == 3 || !win.hasAnyData()) continue;
+        const auto& samples = win.samples();
+        for (size_t i = 0; i < samples.size(); ++i)
+          fftData[i] += samples[i];
+        ++fftContribCount;
       }
 
       // Normalize mixed FFT buffer by number of contributing channels
@@ -116,6 +120,7 @@ private:
   }
 
   std::array<SampleFifo<float>, kChannelCount>& channelFifos;
+  std::array<AnalysisWindow<kFftSize>, kChannelCount> analysisWindows;
   SharedMemoryBridge& sharedMemory;
   Parameters&               parameters;
   std::atomic<int>&         dbgLastGroupId;

@@ -20,6 +20,12 @@ public:
 
   // Makes the colliding parts of group curves glow (see MaskingDetector).
   void setShowMasking(bool show) noexcept { showMasking = show; }
+  // Groups to focus masking on (bit gi = group gi). 0 = show the worst
+  // collisions between any groups.
+  void setMaskingFocus(uint8_t mask) noexcept {
+    if (mask != masking.focusMask) masking.reset();
+    masking.focusMask = mask;
+  }
   bool getShowMasking() const noexcept { return showMasking; }
 
 private:
@@ -44,7 +50,22 @@ private:
   void drawMaskingCurves(juce::Graphics&, juce::Rectangle<float> area) const;
   void drawMaskingLabel (juce::Graphics&, juce::Rectangle<float> area) const;
   float freqToX(float hz, float areaX, float areaW) const;
-  float binToY(float linear, juce::Rectangle<float> area) const;
+
+  // Curves are drawn through log-spaced points with 1/6-octave smoothing.
+  static constexpr int   kDisplayPoints    = 240;
+  static constexpr float kSmoothingOctaves = 1.f / 6.f;
+  static constexpr int   kMaxUnfocusedHighlights = 3;
+  using DisplayCurve = std::array<float, static_cast<size_t>(kDisplayPoints)>;
+  std::array<DisplayCurve, kGroupCount> displayCurves{};
+  DisplayCurve masterDisplay{};
+
+  static float displayPointHz(int index) noexcept;
+  void smoothToDisplay(const float* bins, DisplayCurve& out) const;
+  void updateDisplayCurves();
+  float magnitudeToY(float linear, juce::Rectangle<float> area) const;
+  juce::Path curvePath(const DisplayCurve& curve, juce::Rectangle<float> area,
+                       int first, int last) const;
+  std::vector<int> visibleMaskingBands() const;
 
   // Maps a linear bin index to an x position using a log frequency scale.
   float binToX(int bin, float areaX, float areaW, double sampleRate) const;

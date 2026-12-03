@@ -155,6 +155,7 @@ void PluginEditor::buildControls() {
   maskingButton.setColour(juce::TextButton::textColourOnId,   juce::Colour(0xffE8A33D));
   maskingButton.onClick = [this] {
     spectrumView.setShowMasking(maskingButton.getToggleState());
+    updateFocusButtons();
     repaint();
   };
   addChildComponent(maskingButton);
@@ -244,6 +245,30 @@ void PluginEditor::buildControls() {
     };
     addAndMakeVisible(gc.soloButton);
 
+    // Focus button — masking shows only what collides with focused groups
+    gc.focusButton.setButtonText("M");
+    gc.focusButton.setName("focus_" + juce::String(gi));
+    gc.focusButton.setTooltip("Masking focus: show only what collides with this group");
+    gc.focusButton.setClickingTogglesState(true);
+    gc.focusButton.setColour(juce::TextButton::buttonColourId,
+                             juce::Colour(0xff2a2a35));
+    gc.focusButton.setColour(juce::TextButton::buttonOnColourId,
+                             juce::Colour(0xff5a3a2a));
+    gc.focusButton.setColour(juce::TextButton::textColourOffId,
+                             col.withAlpha(0.7f));
+    gc.focusButton.setColour(juce::TextButton::textColourOnId,
+                             juce::Colour(0xffE8A33D));
+    gc.focusButton.onClick = [this, gi] {
+      const bool on = groupControls[static_cast<size_t>(gi)].focusButton
+                          .getToggleState();
+      const uint8_t bit = static_cast<uint8_t>(1u << static_cast<unsigned>(gi));
+      focusMask = on ? static_cast<uint8_t>(focusMask | bit)
+                     : static_cast<uint8_t>(focusMask & ~bit);
+      spectrumView.setMaskingFocus(focusMask);
+      repaint();
+    };
+    addChildComponent(gc.focusButton);
+
 
   }
 }
@@ -262,6 +287,7 @@ void PluginEditor::switchTab(int index) {
   spectrumTab.setColour(juce::TextButton::buttonColourId,
                         index == 1 ? activeCol : inactiveCol);
   maskingButton.setVisible(index == 1);
+  updateFocusButtons();
   repaint();
 }
 
@@ -359,6 +385,14 @@ void PluginEditor::paint(juce::Graphics& g) {
 #endif
 }
 
+// Focus buttons only make sense on the spectrum tab with masking on.
+void PluginEditor::updateFocusButtons() {
+  const bool visible = activeTab == 1 && maskingButton.getToggleState();
+  for (auto& gc : groupControls)
+    gc.focusButton.setVisible(visible);
+  resized();
+}
+
 // =========================================================================
 // resized
 // =========================================================================
@@ -398,8 +432,14 @@ void PluginEditor::resized() {
     const int half = (w - 4) / 2;
 
     gc.groupSelector.setBounds(x,            colsY,      w,    22);
-    gc.enableButton .setBounds(x,            colsY + 26, half, 26);
-    gc.soloButton   .setBounds(x + half + 4, colsY + 26, half, 26);
+    // Show | S | M — M (masking focus) only appears on the spectrum tab
+    const int third = (w - 8) / 3;
+    const bool withFocus = gc.focusButton.isVisible();
+    const int showW = withFocus ? w - 2 * (third + 4) : half;
+    const int btnW  = withFocus ? third : half;
+    gc.enableButton .setBounds(x,                    colsY + 26, showW, 26);
+    gc.soloButton   .setBounds(x + showW + 4,        colsY + 26, btnW,  26);
+    gc.focusButton  .setBounds(x + showW + btnW + 8, colsY + 26, btnW,  26);
   }
 }
 

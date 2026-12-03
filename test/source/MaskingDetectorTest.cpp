@@ -136,4 +136,57 @@ TEST(MaskingDetector, SpillFarBelowAGroupsPeakIsIgnored) {
   EXPECT_LT(bandAt(d, 3000.f)->severity, 0.01f);
 }
 
+TEST(MaskingDetector, FocusFlagsLouderGroupsCoveringTheFocusedOne) {
+  MaskingDetector::Settings s;
+  uint8_t mask = 0;
+  bool present[kGroupCount]{true, true, true, false, false, false};
+  // Focus on group 0. Group 1 is 4 dB louder, group 2 is 20 dB quieter.
+  float level[kGroupCount]{-20.f, -16.f, -40.f, -100.f, -100.f, -100.f};
+  const float sev = MaskingDetector::focusedBandSeverity(level, present, 0b000001, s, mask);
+  EXPECT_GT(sev, 0.8f);
+  EXPECT_EQ(mask, 0b000011);  // the quieter group isn't involved
+}
+
+TEST(MaskingDetector, FocusReportsOnlyTheLoudestOtherGroup) {
+  MaskingDetector::Settings s;
+  uint8_t mask = 0;
+  bool present[kGroupCount]{true, true, true, true, false, false};
+  float level[kGroupCount]{-20.f, -18.f, -14.f, -22.f, -100.f, -100.f};
+  EXPECT_GT(MaskingDetector::focusedBandSeverity(level, present, 0b000001, s, mask), 0.f);
+  EXPECT_EQ(mask, 0b000101);  // focused group 0 + loudest other (group 2)
+}
+
+TEST(MaskingDetector, FocusIgnoresCollisionsNotInvolvingFocusedGroups) {
+  MaskingDetector::Settings s;
+  uint8_t mask = 0;
+  bool present[kGroupCount]{true, true, true, false, false, false};
+  // Groups 1 and 2 collide; focused group 0 isn't singing in this band.
+  float level[kGroupCount]{-65.f, -12.f, -12.f, -100.f, -100.f, -100.f};
+  EXPECT_EQ(MaskingDetector::focusedBandSeverity(level, present, 0b000001, s, mask), 0.f);
+  EXPECT_EQ(mask, 0);
+}
+
+TEST(MaskingDetector, FocusSeverityGrowsAsTheOtherGroupGetsLouder) {
+  MaskingDetector::Settings s;
+  uint8_t mask = 0;
+  bool present[kGroupCount]{true, true, false, false, false, false};
+  float quieter[kGroupCount]{-20.f, -25.f, -100.f, -100.f, -100.f, -100.f};
+  float louder[kGroupCount]{-20.f, -15.f, -100.f, -100.f, -100.f, -100.f};
+  EXPECT_GT(MaskingDetector::focusedBandSeverity(louder, present, 1, s, mask),
+            MaskingDetector::focusedBandSeverity(quieter, present, 1, s, mask));
+}
+
+TEST(MaskingDetector, FocusedUpdateOnlyShowsTheFocusedGroupsCollisions) {
+  const auto alto     = spectrumWithPeak(200.f, 400.f, -12.f);
+  const auto tenor    = spectrumWithPeak(250.f, 500.f, -12.f);
+  const auto soprano  = spectrumWithPeak(1000.f, 2000.f, -12.f);
+  const auto mezzo    = spectrumWithPeak(1200.f, 2400.f, -12.f);
+  MaskingDetector d;
+  d.focusMask = 1u << 2;  // Alto
+  settle(d, {soprano.data(), mezzo.data(), alto.data(), tenor.data(), nullptr, nullptr});
+  EXPECT_GT(bandAt(d, 300.f)->severity, 0.4f);
+  EXPECT_EQ(bandAt(d, 300.f)->groupMask, (1u << 2) | (1u << 3));
+  EXPECT_LT(bandAt(d, 1500.f)->severity, 0.01f);  // Soprano/Mezzo not shown
+}
+
 }  // namespace surround_vis::test

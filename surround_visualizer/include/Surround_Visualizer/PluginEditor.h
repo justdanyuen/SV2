@@ -37,6 +37,7 @@ private:
     juce::ComboBox     groupSelector;
     juce::TextButton   enableButton;
     juce::TextButton   soloButton;
+    juce::TextButton   focusButton;  // focus masking on this group
   };
   std::array<GroupControls, kGroupCount> groupControls;
 
@@ -44,10 +45,12 @@ private:
   // All groups visible by default.
   uint8_t enabledMask{0x3F};  // 0011 1111 = all 6 groups on
   uint8_t soloMask{0x00};     // 0 = no solos active
+  uint8_t focusMask{0x00};    // masking focus; 0 = worst collisions overall
   int startupTicksRemaining{0};
 
   void buildControls();
   void switchTab(int index);
+  void updateFocusButtons();
   void timerCallback() override;
 
   static constexpr int kEditorW = 800;

@@ -25,6 +25,7 @@ add_executable(SV2Test
   source/SharedMemoryBridgeTest.cpp
   source/SampleFifoTest.cpp
   source/MaskingDetectorTest.cpp
+  source/AnalysisWindowTest.cpp
   ${CMAKE_SOURCE_DIR}/surround_visualizer/source/Parameters.cpp
 )
 

@@ -21,7 +21,7 @@ Up to six voice groups are supported — Soprano, Mezzo, Alto, Tenor, Baritone, 
 
 - 5.1 multichannel input bus (L, R, C, LFE, Ls, Rs)
 - Real-time polar surround field visualization with LFE rings
-- Real-time frequency spectrum with dB scaling and smoothed RTA ballistics
+- Real-time frequency spectrum with dB scaling, smoothed RTA ballistics and 1/6-octave curve smoothing
 - Per-group color coding: Soprano (purple), Mezzo (pink), Alto (blue), Tenor (teal), Baritone (amber), Bass (coral)
 - Solo and show/hide controls per voice group
 - Additive solo — any combination of groups can be soloed simultaneously
@@ -123,6 +123,7 @@ Each satellite instance writes its 6-channel RMS levels and 1024-bin FFT data to
 | **Masking** | (Spectrum tab) Turns the frequency-collision highlights on or off. Only visible groups are checked |
 | **show** (per group) | Toggles visibility of that group in both visualizers |
 | **S** (per group) | Additive solo — solos this group alongside any others already soloed |
+| **M** (per group, spectrum tab) | Masking focus — shows only what is covering this group, and which group is loudest there. With no focus, only the worst 3 collisions are shown |
 | Tab bar | Switches between Surround Field and Frequency Spectrum views |
 
 ---

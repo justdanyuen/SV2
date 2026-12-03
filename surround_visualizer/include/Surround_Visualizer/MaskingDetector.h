@@ -12,6 +12,12 @@ namespace surround_vis {
 // A band is a collision when at least two groups count and the second loudest
 // is within `rangeDb` of the loudest. Severity rises as the two get closer and
 // as more groups join in.
+//
+// With a focus (focusMask != 0) the question changes to "what is covering
+// these groups?": a band is flagged when a focused group counts and another
+// group is no more than `rangeDb` quieter than it. The louder the other group
+// is relative to the focused one, the worse. Only the loudest such group is
+// reported for each band.
 class MaskingDetector {
 public:
   static constexpr int   kBandCount  = 27;      // 1/3-octave, 20 Hz -> ~10 kHz
@@ -70,6 +76,38 @@ public:
     return juce::jlimit(0.f, 1.f, 0.4f + 0.6f * closeness + crowding);
   }
 
+  // Severity for a band when focusing on some groups: the worst case over the
+  // focused groups of "another group is close to or louder than me".
+  static float focusedBandSeverity(const float (&levelDb)[kGroupCount],
+                                   const bool (&present)[kGroupCount],
+                                   uint8_t focusMask,
+                                   const Settings& s,
+                                   uint8_t& outMask) noexcept {
+    outMask = 0;
+    float worst = 0.f;
+    for (int f = 0; f < kGroupCount; ++f) {
+      if (!(focusMask & (1u << f)) || !present[f] || levelDb[f] < s.floorDb) continue;
+      // Only the loudest other group is reported, to keep the display clear.
+      int   loudest = -1;
+      float loudestOther = -1000.f;
+      for (int o = 0; o < kGroupCount; ++o) {
+        if (o == f || !present[o] || levelDb[o] < s.floorDb) continue;
+        if (levelDb[o] >= levelDb[f] - s.rangeDb && levelDb[o] > loudestOther) {
+          loudest = o;
+          loudestOther = levelDb[o];
+        }
+      }
+      if (loudest < 0) continue;
+      const auto mask = static_cast<uint8_t>(1u << loudest);
+      // -rangeDb (other just quiet enough to matter) -> 0.4, +rangeDb or more -> 1
+      const float d = (loudestOther - levelDb[f] + s.rangeDb) / (2.f * s.rangeDb);
+      const float sev = juce::jlimit(0.f, 1.f, 0.4f + 0.6f * d);
+      outMask = static_cast<uint8_t>(outMask | mask | (1u << f));
+      worst = juce::jmax(worst, sev);
+    }
+    return worst;
+  }
+
   // groupBins[gi] may be nullptr for groups that are hidden or inactive.
   // Bins are linear magnitudes as shown in the spectrum view.
   void update(const std::array<const float*, kGroupCount>& groupBins,
@@ -108,7 +146,9 @@ public:
       }
 
       uint8_t mask = 0;
-      const float target = bandSeverity(levelDb, present, settings, mask);
+      const float target = focusMask != 0
+          ? focusedBandSeverity(levelDb, present, focusMask, settings, mask)
+          : bandSeverity(levelDb, present, settings, mask);
       // Rise quickly, fall slowly, so highlights don't flicker.
       const float rate = target > band.severity ? 0.25f : 0.04f;
       band.severity += (target - band.severity) * rate;
@@ -123,6 +163,7 @@ public:
 
   const std::array<Band, kBandCount>& getBands() const noexcept { return bands; }
   Settings settings;
+  uint8_t  focusMask{0};  // bit gi = focus on group gi; 0 = no focus
 
 private:
   std::array<Band, kBandCount> bands{};

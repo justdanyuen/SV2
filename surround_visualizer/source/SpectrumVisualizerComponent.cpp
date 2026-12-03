@@ -139,6 +139,7 @@ void SpectrumVisualizerComponent::paint(juce::Graphics& g) {
 
   g.fillAll(juce::Colour(0xff0e0e12));
 
+  updateDisplayCurves();
   drawGrid  (g, plotArea);
   drawCurves(g, plotArea);
   drawLegend(g, bounds.withTop(bounds.getBottom() - legendH));
@@ -212,6 +213,7 @@ void SpectrumVisualizerComponent::drawInto(juce::Graphics& g,
   }
 
   updateMasking();
+  updateDisplayCurves();
 
   drawGrid  (g, plotArea);
   drawCurves(g, plotArea);
@@ -274,37 +276,95 @@ void SpectrumVisualizerComponent::drawGrid(juce::Graphics& g,
   }
 }
 
+// =========================================================================
+// Display smoothing
+// =========================================================================
+float SpectrumVisualizerComponent::displayPointHz(int index) noexcept {
+  const float t = static_cast<float>(index) / static_cast<float>(kDisplayPoints - 1);
+  return 20.f * std::pow(10000.f / 20.f, t);
+}
+
+// Resamples FFT bins onto log-spaced display points with fractional-octave
+// smoothing (power average over +/- half the smoothing width). At low
+// frequencies, where a point falls between bins, it interpolates instead.
+void SpectrumVisualizerComponent::smoothToDisplay(const float* bins,
+                                                  DisplayCurve& out) const {
+  const float binHz = static_cast<float>(cachedSampleRate) /
+                      (2.f * static_cast<float>(kFftBinCount));
+  const float halfWidth = std::pow(2.f, kSmoothingOctaves * 0.5f);
+  for (int i = 0; i < kDisplayPoints; ++i) {
+    const float f  = displayPointHz(i);
+    const float lo = f / halfWidth / binHz;
+    const float hi = f * halfWidth / binHz;
+    const int bLo = juce::jlimit(1, kFftBinCount - 1, static_cast<int>(std::ceil(lo)));
+    const int bHi = juce::jlimit(1, kFftBinCount - 1, static_cast<int>(std::floor(hi)));
+    float value;
+    if (bHi - bLo < 2) {
+      const float pos  = juce::jlimit(1.f, static_cast<float>(kFftBinCount - 2), f / binHz);
+      const int   b0   = static_cast<int>(pos);
+      const float frac = pos - static_cast<float>(b0);
+      value = bins[b0] + (bins[b0 + 1] - bins[b0]) * frac;
+    } else {
+      float power = 0.f;
+      for (int b = bLo; b <= bHi; ++b) power += bins[b] * bins[b];
+      value = std::sqrt(power / static_cast<float>(bHi - bLo + 1));
+    }
+    out[static_cast<size_t>(i)] = value;
+  }
+}
+
+void SpectrumVisualizerComponent::updateDisplayCurves() {
+  for (int gi = 0; gi < kGroupCount; ++gi)
+    smoothToDisplay(groups[static_cast<size_t>(gi)].smoothBins,
+                    displayCurves[static_cast<size_t>(gi)]);
+  smoothToDisplay(masterBins, masterDisplay);
+}
+
+float SpectrumVisualizerComponent::magnitudeToY(float linear,
+                                                juce::Rectangle<float> a) const {
+  const float dB = juce::Decibels::gainToDecibels(juce::jlimit(0.00001f, 1.f, linear));
+  const float v  = juce::jlimit(0.f, 1.f, (dB + 80.f) / 80.f);
+  return a.getY() + a.getHeight() * (1.f - v);
+}
+
+// Smooth path through display points [first, last] using quadratic segments
+// between midpoints.
+juce::Path SpectrumVisualizerComponent::curvePath(const DisplayCurve& curve,
+                                                  juce::Rectangle<float> a,
+                                                  int first, int last) const {
+  juce::Path p;
+  auto pt = [&](int i) {
+    return juce::Point<float>(freqToX(displayPointHz(i), a.getX(), a.getWidth()),
+                              magnitudeToY(curve[static_cast<size_t>(i)], a));
+  };
+  if (last <= first) return p;
+  p.startNewSubPath(pt(first));
+  for (int i = first + 1; i < last; ++i) {
+    const auto c = pt(i);
+    const auto n = pt(i + 1);
+    p.quadraticTo(c, (c + n) * 0.5f);
+  }
+  p.lineTo(pt(last));
+  return p;
+}
+
 void SpectrumVisualizerComponent::drawCurves(juce::Graphics& g,
                                               juce::Rectangle<float> a) const {
-  // Calculate the last bin we care about (8kHz cutoff)
-  const float binHz    = static_cast<float>(cachedSampleRate) / (2.f * kFftBinCount);
-  const int   maxBin   = juce::jmin(kFftBinCount,
-      static_cast<int>(10000.f / binHz) + 1);
-
-  // Draw summed master curve first — behind group curves, subtle gray
+  // Summed master curve first — behind group curves, subtle gray
   {
-    juce::Path masterCurve;
-    bool hasAny = false;
-    for (int b = 0; b < maxBin; ++b) {
-      const float x   = binToX(b, a.getX(), a.getWidth(), cachedSampleRate);
-      const float lin = juce::jlimit(0.00001f, 1.f, masterBins[b]);
-      const float dB  = juce::Decibels::gainToDecibels(lin);
-      const float v   = juce::jlimit(0.f, 1.f, (dB + 80.f) / 80.f);
-      const float y   = a.getY() + a.getHeight() * (1.f - v);
-      if (!hasAny) { masterCurve.startNewSubPath(x, y); hasAny = true; }
-      else         masterCurve.lineTo(x, y);
-    }
-    if (hasAny) {
-      juce::Path filled = masterCurve;
-      filled.lineTo(a.getRight(), a.getBottom());
-      filled.lineTo(a.getX(), a.getBottom());
-      filled.closeSubPath();
-      g.setColour(juce::Colour(0x22ffffff));
-      g.fillPath(filled);
-      g.setColour(juce::Colour(0x55ffffff));
-      g.strokePath(masterCurve, juce::PathStrokeType(1.f));
-    }
+    const auto masterCurve = curvePath(masterDisplay, a, 0, kDisplayPoints - 1);
+    juce::Path filled = masterCurve;
+    filled.lineTo(a.getRight(), a.getBottom());
+    filled.lineTo(a.getX(), a.getBottom());
+    filled.closeSubPath();
+    g.setColour(juce::Colour(0x22ffffff));
+    g.fillPath(filled);
+    g.setColour(juce::Colour(0x55ffffff));
+    g.strokePath(masterCurve, juce::PathStrokeType(1.f));
   }
+
+  // When masking is focused on some groups, the others step back.
+  const uint8_t focus = masking.focusMask;
 
   for (int gi = 0; gi < kGroupCount; ++gi) {
     const auto& grp = groups[static_cast<size_t>(gi)];
@@ -312,29 +372,24 @@ void SpectrumVisualizerComponent::drawCurves(juce::Graphics& g,
 
     const juce::Colour col = groupColour(grp.colorId);
     const float lfe        = grp.lfeLevel;
+    const bool  dimmed     = showMasking && focus != 0 && !(focus & (1u << gi));
+    const float dim        = dimmed ? 0.45f : 1.f;
 
-    juce::Path curve;
-    for (int b = 0; b < maxBin; ++b) {
-      const float x   = binToX(b, a.getX(), a.getWidth(), cachedSampleRate);
-      const float lin = juce::jlimit(0.00001f, 1.f, grp.smoothBins[b]);
-      const float dB  = juce::Decibels::gainToDecibels(lin);
-      const float v   = juce::jlimit(0.f, 1.f, (dB + 80.f) / 80.f);
-      const float y   = a.getY() + a.getHeight() * (1.f - v);
-      if (b == 0) curve.startNewSubPath(x, y);
-      else        curve.lineTo(x, y);
-    }
+    const auto curve = curvePath(displayCurves[static_cast<size_t>(gi)], a,
+                                 0, kDisplayPoints - 1);
 
     // Filled area
     juce::Path filled = curve;
     filled.lineTo(a.getRight(), a.getBottom());
     filled.lineTo(a.getX(), a.getBottom());
     filled.closeSubPath();
-    g.setColour(col.withAlpha(0.05f + lfe * 0.07f));
+    g.setColour(col.withAlpha((0.05f + lfe * 0.07f) * dim));
     g.fillPath(filled);
 
     // Curve stroke — brightens with LFE
-    g.setColour(col.withAlpha(0.75f + lfe * 0.20f));
-    g.strokePath(curve, juce::PathStrokeType(1.5f));
+    g.setColour(col.withAlpha((0.75f + lfe * 0.20f) * dim));
+    g.strokePath(curve, juce::PathStrokeType(1.5f, juce::PathStrokeType::curved,
+                                             juce::PathStrokeType::rounded));
   }
 }
 
@@ -396,33 +451,29 @@ float SpectrumVisualizerComponent::freqToX(float hz, float areaX, float areaW) c
   return areaX + areaW * juce::jlimit(0.f, 1.f, t);
 }
 
-float SpectrumVisualizerComponent::binToY(float linear, juce::Rectangle<float> a) const {
-  const float dB = juce::Decibels::gainToDecibels(juce::jlimit(0.00001f, 1.f, linear));
-  const float v  = juce::jlimit(0.f, 1.f, (dB + 80.f) / 80.f);
-  return a.getY() + a.getHeight() * (1.f - v);
-}
-
 // The colliding part of each involved group's curve glows in that group's
 // colour, with a small amber-to-red marker on the frequency axis.
 void SpectrumVisualizerComponent::drawMaskingCurves(juce::Graphics& g,
                                                      juce::Rectangle<float> a) const {
-  const float binHz = static_cast<float>(cachedSampleRate) /
-                      (2.f * static_cast<float>(kFftBinCount));
-  for (const auto& band : masking.getBands()) {
-    if (band.severity < 0.05f) continue;
-    const int lo = juce::jmax(1, static_cast<int>(std::floor(band.lowHz / binHz)));
-    const int hi = juce::jmin(kFftBinCount - 1,
-                              static_cast<int>(std::ceil(band.highHz / binHz)));
+  for (int bi : visibleMaskingBands()) {
+    const auto& band = masking.getBands()[static_cast<size_t>(bi)];
+    // Display points covering this band (one extra each side so it joins up).
+    int first = kDisplayPoints - 1, last = 0;
+    for (int i = 0; i < kDisplayPoints; ++i) {
+      const float f = displayPointHz(i);
+      if (f >= band.lowHz && f <= band.highHz) {
+        first = juce::jmin(first, i);
+        last  = juce::jmax(last, i);
+      }
+    }
+    first = juce::jmax(0, first - 1);
+    last  = juce::jmin(kDisplayPoints - 1, last + 1);
+    if (last <= first) continue;
+
     for (int gi = 0; gi < kGroupCount; ++gi) {
       if (!(band.groupMask & (1u << gi))) continue;
-      const auto& grp = groups[static_cast<size_t>(gi)];
-      if (!grp.enabled) continue;
-      juce::Path seg;
-      for (int b = lo; b <= hi; ++b) {
-        const float x = binToX(b, a.getX(), a.getWidth(), cachedSampleRate);
-        const float y = binToY(grp.smoothBins[b], a);
-        if (b == lo) seg.startNewSubPath(x, y); else seg.lineTo(x, y);
-      }
+      if (!groups[static_cast<size_t>(gi)].enabled) continue;
+      const auto seg = curvePath(displayCurves[static_cast<size_t>(gi)], a, first, last);
       const auto col = groupColour(gi);
       g.setColour(col.withAlpha(0.18f * band.severity));
       g.strokePath(seg, juce::PathStrokeType(9.f, juce::PathStrokeType::curved,
@@ -436,6 +487,22 @@ void SpectrumVisualizerComponent::drawMaskingCurves(juce::Graphics& g,
     g.setColour(severityColour(band.severity).withAlpha(0.4f + 0.6f * band.severity));
     g.fillRect(juce::Rectangle<float>(x1 + 0.5f, a.getBottom() - 3.f, x2 - x1 - 1.f, 3.f));
   }
+}
+
+// With no focus, only the few worst bands are drawn so the view stays
+// readable. With a focus, every collision involving the focused groups shows.
+std::vector<int> SpectrumVisualizerComponent::visibleMaskingBands() const {
+  const auto& bands = masking.getBands();
+  std::vector<int> idx;
+  for (int i = 0; i < MaskingDetector::kBandCount; ++i)
+    if (bands[static_cast<size_t>(i)].severity >= 0.15f) idx.push_back(i);
+  if (masking.focusMask == 0 && static_cast<int>(idx.size()) > kMaxUnfocusedHighlights) {
+    std::sort(idx.begin(), idx.end(), [&](int x, int y) {
+      return bands[static_cast<size_t>(x)].severity > bands[static_cast<size_t>(y)].severity;
+    });
+    idx.resize(static_cast<size_t>(kMaxUnfocusedHighlights));
+  }
+  return idx;
 }
 
 // Names the worst collision, e.g. "Tenor + Baritone  160-250 Hz".
@@ -457,11 +524,18 @@ void SpectrumVisualizerComponent::drawMaskingLabel(juce::Graphics& g,
   while (hi < MaskingDetector::kBandCount - 1 && bands[static_cast<size_t>(hi + 1)].groupMask == mask &&
          bands[static_cast<size_t>(hi + 1)].severity > 0.3f) ++hi;
 
-  juce::StringArray names;
-  for (int gi = 0; gi < kGroupCount; ++gi)
-    if (mask & (1u << gi)) names.add(kGroupNames[gi]);
+  // With a focus: "Alto masked by Tenor". Otherwise: "Alto + Tenor".
+  juce::StringArray focused, others;
+  for (int gi = 0; gi < kGroupCount; ++gi) {
+    if (!(mask & (1u << gi))) continue;
+    if (masking.focusMask & (1u << gi)) focused.add(kGroupNames[gi]);
+    else                                others.add(kGroupNames[gi]);
+  }
+  const juce::String who = (masking.focusMask != 0 && focused.size() > 0 && others.size() > 0)
+      ? focused.joinIntoString(" + ") + " masked by " + others.joinIntoString(" + ")
+      : focused.joinIntoString(" + ") + (focused.isEmpty() ? "" : " + ") + others.joinIntoString(" + ");
 
-  const juce::String text = names.joinIntoString(" + ") + "   " +
+  const juce::String text = who + "   " +
       formatHz(bands[static_cast<size_t>(lo)].lowHz) + "-" +
       formatHz(bands[static_cast<size_t>(hi)].highHz) + " Hz";
 
