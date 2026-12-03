@@ -33,7 +33,7 @@ struct JsonSerializer {
     if (obj->hasProperty("voiceGroup"))
       params.voiceGroup.setValueNotifyingHost(
           params.voiceGroup.convertTo0to1(
-              static_cast<int>(obj->getProperty("voiceGroup"))));
+              static_cast<float>(static_cast<int>(obj->getProperty("voiceGroup")))));
 
     if (obj->hasProperty("enabled"))
       params.enabled.setValueNotifyingHost(
@@ -42,7 +42,7 @@ struct JsonSerializer {
     if (obj->hasProperty("role"))
       params.role.setValueNotifyingHost(
           params.role.convertTo0to1(
-              static_cast<int>(obj->getProperty("role"))));
+              static_cast<float>(static_cast<int>(obj->getProperty("role")))));
 
     if (obj->hasProperty("analysisTrim"))
       params.analysisTrim.setValueNotifyingHost(

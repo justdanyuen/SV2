@@ -32,18 +32,22 @@ jobs:
         with:
           path: |
             libs/juce
+            libs/googletest
             .cpm-cache
           key: cpm-${{ runner.os }}-${{ hashFiles('CMakeLists.txt', 'test/CMakeLists.txt', 'cmake/**') }}
 
       - name: Configure
-        run: cmake --preset release -DSV2_COPY_PLUGIN=OFF
+        run: cmake --preset release-with-tests -DSV2_COPY_PLUGIN=OFF
 
       - name: Build
-        run: cmake --build --preset release --parallel
+        run: cmake --build --preset release-with-tests --parallel
+
+      - name: Test
+        run: ctest --preset release-with-tests
 
       - name: Upload plugin binaries
         uses: actions/upload-artifact@v6
         with:
           name: SV2-${{ matrix.name }}
-          path: cmake-release-build/SV2Plugin_artefacts/Release/
+          path: cmake-release-build-with-tests/SV2Plugin_artefacts/Release/
           if-no-files-found: error

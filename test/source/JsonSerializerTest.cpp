@@ -1,88 +1,72 @@
-#include <tremolo_plugin/tremolo_plugin.h>
 #include <gtest/gtest.h>
+#include "TestProcessor.h"
 
-namespace tremolo {
-TEST(JsonSerializer, SerializeToString) {
-  PluginProcessor processor;
-  auto& parameters = processor.getParameterRefs();
+namespace surround_vis::test {
+namespace {
 
-  parameters.rate = 10.f;
-  parameters.bypassed = true;
-  parameters.waveform = 1;
-
-  const juce::String expectedOutput =
-      u8R"({
-  "__version__": 1,
-  "pluginName": "Tremolo",
-  "modulationRateHz": 10.0,
-  "bypassed": true,
-  "modulationWaveform": "Triangle"
-})";
-  juce::MemoryBlock block;
-  juce::MemoryOutputStream outputStream{block, false};
-
-  JsonSerializer::serialize(parameters, outputStream);
-  outputStream.flush();
-
-  const auto result = outputStream.toUTF8().removeCharacters("\r");
-
-  EXPECT_EQ(expectedOutput, result);
+void setChoice(juce::AudioParameterChoice& p, int index) {
+  p.setValueNotifyingHost(p.convertTo0to1(static_cast<float>(index)));
 }
 
-TEST(JsonSerializer, DeserializeFromString) {
-  const juce::String savedParameters =
-      u8R"({
-  "__version__": 1,
-  "pluginName": "Tremolo",
-  "modulationRateHz": 10.0,
-  "bypassed": true,
-  "modulationWaveform": "Triangle"
-})";
-
-  juce::MemoryInputStream inputStream{
-      savedParameters.getCharPointer(),
-      static_cast<size_t>(savedParameters.length()), false};
-
-  PluginProcessor processor;
-  auto& parameters = processor.getParameterRefs();
-
-  const auto result = JsonSerializer::deserialize(inputStream, parameters);
-
-  EXPECT_TRUE(result.wasOk());
-  EXPECT_FLOAT_EQ(parameters.rate, 10.f);
-  EXPECT_TRUE(parameters.bypassed);
-  EXPECT_EQ(juce::String{"Triangle"},
-            parameters.waveform.getCurrentChoiceName());
+juce::Result deserializeString(const juce::String& json, Parameters& params) {
+  juce::MemoryInputStream in{json.toRawUTF8(), json.getNumBytesAsUTF8(), false};
+  return JsonSerializer::deserialize(in, params);
 }
 
-TEST(JsonSerializer, DontUpdateParametersWhenWaveformNameIsInvalid) {
-  // given
-  const juce::String savedParameters =
-      u8R"({
-  "__version__": 1,
-  "pluginName": "Tremolo",
-  "modulationRateHz": 10.0,
-  "bypassed": true,
-  "modulationWaveform": "Foo"
-})";
+}  // namespace
 
-  juce::MemoryInputStream inputStream{
-      savedParameters.getCharPointer(),
-      static_cast<size_t>(savedParameters.length()), false};
+TEST(JsonSerializer, RoundTripRestoresEveryParameter) {
+  TestProcessor source;
+  setChoice(source.parameters.voiceGroup, 3);  // Alto
+  source.parameters.enabled.setValueNotifyingHost(0.f);
+  setChoice(source.parameters.role, 1);  // Master
+  source.parameters.analysisTrim.setValueNotifyingHost(
+      source.parameters.analysisTrim.convertTo0to1(-6.f));
 
-  PluginProcessor processor;
-  auto& parameters = processor.getParameterRefs();
-  parameters.waveform = 0;
-  parameters.bypassed = false;
-  parameters.rate = 5.f;
+  juce::MemoryOutputStream out;
+  JsonSerializer::serialize(source.parameters, out);
 
-  // when
-  const auto result = JsonSerializer::deserialize(inputStream, parameters);
+  TestProcessor restored;
+  juce::MemoryInputStream in{out.getData(), out.getDataSize(), false};
+  ASSERT_TRUE(JsonSerializer::deserialize(in, restored.parameters).wasOk());
 
-  // then
-  EXPECT_TRUE(result.failed());
-  EXPECT_FLOAT_EQ(parameters.rate.get(), 5.f);
-  EXPECT_FALSE(parameters.bypassed.get());
-  EXPECT_EQ(0, parameters.waveform.getIndex());
+  EXPECT_EQ(restored.parameters.voiceGroup.getIndex(), 3);
+  EXPECT_FALSE(restored.parameters.enabled.get());
+  EXPECT_EQ(restored.parameters.role.getIndex(), 1);
+  EXPECT_NEAR(restored.parameters.analysisTrim.get(), -6.f, 1e-4f);
 }
-}  // namespace tremolo
+
+TEST(JsonSerializer, PlaceholderSurvivesRoundTrip) {
+  TestProcessor source;
+  juce::MemoryOutputStream out;
+  JsonSerializer::serialize(source.parameters, out);
+
+  TestProcessor restored;
+  setChoice(restored.parameters.voiceGroup, 5);
+  juce::MemoryInputStream in{out.getData(), out.getDataSize(), false};
+  ASSERT_TRUE(JsonSerializer::deserialize(in, restored.parameters).wasOk());
+  EXPECT_EQ(restored.parameters.voiceGroup.getIndex(), 0);
+}
+
+TEST(JsonSerializer, MissingKeysKeepCurrentValues) {
+  TestProcessor processor;
+  setChoice(processor.parameters.voiceGroup, 2);
+  ASSERT_TRUE(deserializeString(R"({"analysisTrim": 3.0})", processor.parameters).wasOk());
+  EXPECT_EQ(processor.parameters.voiceGroup.getIndex(), 2);
+  EXPECT_TRUE(processor.parameters.enabled.get());
+  EXPECT_NEAR(processor.parameters.analysisTrim.get(), 3.f, 1e-4f);
+}
+
+TEST(JsonSerializer, MalformedJsonFailsWithoutChangingState) {
+  TestProcessor processor;
+  setChoice(processor.parameters.voiceGroup, 4);
+  EXPECT_TRUE(deserializeString("{not json", processor.parameters).failed());
+  EXPECT_EQ(processor.parameters.voiceGroup.getIndex(), 4);
+}
+
+TEST(JsonSerializer, NonObjectRootFails) {
+  TestProcessor processor;
+  EXPECT_TRUE(deserializeString("[1, 2, 3]", processor.parameters).failed());
+}
+
+}  // namespace surround_vis::test

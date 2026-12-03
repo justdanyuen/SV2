@@ -1,9 +1,7 @@
-project(TremoloCoursePluginTest)
+project(SV2Test)
 
-# Signals to CMake that we want to run tests from this directory.
 enable_testing()
 
-# Adds googletest.
 cpmaddpackage(
   NAME
     GOOGLETEST
@@ -18,55 +16,43 @@ cpmaddpackage(
     "gtest_force_shared_crt ON"
 )
 
-cpmaddpackage(
-  NAME
-    WOLFSOUND_DSP_UTILS
-  GITHUB_REPOSITORY
-    JanWilczek/wolfsound-dsp-utils
-  VERSION
-    0.4.0
-  SOURCE_DIR
-    ${LIB_DIR}/wolfsound-dsp-utils
-  OPTIONS
-    "BUILD_TESTS OFF"
-)
-
-# Creates the test console application.
-add_executable(TremoloCoursePluginTest
-  source/PluginProcessorTest.cpp
+# Unit tests for SV2's non-UI logic. Compiles the plugin's own sources
+# directly (not the plugin wrapper), so no DAW or audio device is needed.
+add_executable(SV2Test
+  source/TestProcessor.h
+  source/VoiceGroupTest.cpp
   source/JsonSerializerTest.cpp
-  source/TremoloTest.cpp
-  source/detail/StridedQueueTest.cpp
-  source/BypassTransitionSmootherTest.cpp
+  source/SharedMemoryBridgeTest.cpp
+  source/SampleFifoTest.cpp
+  ${CMAKE_SOURCE_DIR}/surround_visualizer/source/Parameters.cpp
 )
 
-# Configuration options that apply to the JUCE sources in the test target
-target_compile_definitions(TremoloCoursePluginTest
+target_include_directories(SV2Test
+  PRIVATE
+    ${CMAKE_SOURCE_DIR}/surround_visualizer
+    ${CMAKE_SOURCE_DIR}/surround_visualizer/include
+)
+
+target_compile_definitions(SV2Test
   PRIVATE
     JUCE_WEB_BROWSER=0
     JUCE_USE_CURL=0
-    # We need to re-export these definitions to the test project, because the tremolo_plugin module
-    # does not define them
-    JucePlugin_Manufacturer="$<TARGET_PROPERTY:TremoloCoursePlugin,JUCE_COMPANY_NAME>"
-    JucePlugin_Name="$<TARGET_PROPERTY:TremoloCoursePlugin,JUCE_PLUGIN_NAME>"
-    JucePlugin_VersionString="$<TARGET_PROPERTY:TremoloCoursePlugin,JUCE_VERSION>"
+    JUCE_STANDALONE_APPLICATION=1
+    SV2_PLUGIN_NAME="SV2"
 )
 
-# Thanks to the fact that we link against the gtest_main library, we don't have to write the main function ourselves.
-target_link_libraries(
-  TremoloCoursePluginTest
+target_link_libraries(SV2Test
   PRIVATE
-    tremolo::tremolo_plugin
+    juce::juce_audio_processors
+    juce::juce_audio_utils
+    juce::juce_dsp
+    juce::juce_graphics
+    juce::juce_gui_basics
+    juce::juce_core
     GTest::gtest_main
-    wolfsound::wolfsound_dsp_utils
+    juce::juce_recommended_config_flags
     juce::juce_recommended_warning_flags
 )
 
-# Adds googletest-specific CMake commands at our disposal.
 include(GoogleTest)
-
-# Add all tests defined with googletest to the CMake metadata
-# so that these tests are run upon a call to ctest in the test
-# projects' binary directory.
-gtest_discover_tests(TremoloCoursePluginTest DISCOVERY_TIMEOUT 60 DISCOVERY_MODE PRE_TEST)
-
+gtest_discover_tests(SV2Test DISCOVERY_TIMEOUT 60 DISCOVERY_MODE PRE_TEST)

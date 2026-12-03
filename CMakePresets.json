@@ -23,14 +23,6 @@
       }
     },
     {
-      "name": "default-with-examples",
-      "inherits": "default-with-tests",
-      "binaryDir": "cmake-build-with-examples",
-      "cacheVariables": {
-        "BUILD_EXAMPLES": "ON"
-      }
-    },
-    {
       "name": "release",
       "binaryDir": "cmake-release-build",
       "cacheVariables": {
@@ -60,8 +52,7 @@
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
         "CMAKE_BUILD_TYPE": "Debug",
         "CMAKE_COMPILE_WARNING_AS_ERROR": "ON",
-        "BUILD_TESTS": "ON",
-        "BUILD_EXAMPLES": "ON"
+        "BUILD_TESTS": "ON"
       }
     },
     {
@@ -78,8 +69,7 @@
       "binaryDir": "vs-build",
       "cacheVariables": {
         "CMAKE_COMPILE_WARNING_AS_ERROR": "ON",
-        "BUILD_TESTS": "ON",
-        "BUILD_EXAMPLES": "ON"
+        "BUILD_TESTS": "ON"
       }
     },
     {
@@ -96,10 +86,6 @@
     {
       "name": "default-with-tests",
       "configurePreset": "default-with-tests"
-    },
-    {
-      "name": "default-with-examples",
-      "configurePreset": "default-with-examples"
     },
     {
       "name": "release",
@@ -137,21 +123,19 @@
     {
       "name": "default-with-tests",
       "configurePreset": "default-with-tests",
-      "output": { "outputOnFailure": true },
+      "output": {
+        "outputOnFailure": true
+      },
       "execution": {
         "noTestsAction": "error",
         "stopOnFailure": false
       }
     },
     {
-      "name": "default-with-examples",
-      "inherits": "default-with-tests",
-      "configurePreset": "default-with-tests"
-    },
-    {
       "name": "release-with-tests",
       "inherits": "default-with-tests",
-      "configurePreset": "release-with-tests"
+      "configurePreset": "release-with-tests",
+      "configuration": "Release"
     },
     {
       "name": "ninja-debug",

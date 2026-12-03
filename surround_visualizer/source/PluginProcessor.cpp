@@ -49,7 +49,7 @@ private:
       int fftContribCount = 0;
 
       for (int ch = 0; ch < kChannelCount; ++ch) {
-        channelFifos[ch].popAll(scratchBuf);
+        channelFifos[static_cast<size_t>(ch)].popAll(scratchBuf);
         const int n = scratchBuf.getNumSamples();
         if (n == 0) continue;
         anyData = true;
@@ -66,7 +66,7 @@ private:
         if (ch != 3) {
           const int copyLen = std::min(n, kFftSize);
           for (int i = 0; i < copyLen; ++i)
-            fftData[i] += data[i];
+            fftData[static_cast<size_t>(i)] += data[i];
           ++fftContribCount;
         }
       }
@@ -88,7 +88,7 @@ private:
       float outFft[kFftBinCount]{};
       const float normFactor = 4.f / static_cast<float>(kFftSize);
       for (int bin = 0; bin < kFftBinCount; ++bin)
-        outFft[bin] = fftData[bin] * normFactor;
+        outFft[bin] = fftData[static_cast<size_t>(bin)] * normFactor;
 
       // Apply analysis trim
       const float trimGain = juce::Decibels::decibelsToGain(
@@ -96,9 +96,8 @@ private:
       for (auto& v : outFft)   v *= trimGain;
       for (auto& v : rmsAccum) v *= trimGain;
 
-      const int rawIndex = parameters.voiceGroup.getIndex();
-      if (rawIndex == 0) { wait(33); continue; }  // placeholder
-      const int  groupId   = rawIndex - 1;  // 1=Soprano->0 ... 6=Bass->5
+      const int groupId = groupIdFromChoiceIndex(parameters.voiceGroup.getIndex());
+      if (groupId == kNoGroup) { wait(33); continue; }  // placeholder
       const bool isEnabled = parameters.enabled.get();
       dbgLastGroupId.store(groupId, std::memory_order_relaxed);
       dbgLastEnabled.store(isEnabled, std::memory_order_relaxed);
@@ -170,15 +169,9 @@ void PluginProcessor::prepareToPlay(double sampleRate, int maxBlockSize) {
   // Without this, fresh inserts (no saved state) have lastWriteMs=0
   // which makes age = now - 0 = huge, failing the 2000ms stale check.
   // The FftAnalyzer overwrites this with real data almost immediately.
-  if (sharedMemory.isOpen()) {
-    const int rawIdx = parameters.voiceGroup.getIndex();
-    if (rawIdx > 0) {
-      const int groupId = rawIdx - 1;
-      float zeroRms[kChannelCount]{};
-      float zeroFft[kFftBinCount]{};
-      sharedMemory.writeSlot(groupId, groupId, true, zeroRms, zeroFft);
-    }
-  }
+  const int groupId = groupIdFromChoiceIndex(parameters.voiceGroup.getIndex());
+  if (groupId != kNoGroup)
+    reinitSlot(groupId);
 
   juce::ignoreUnused(maxBlockSize);
 }
@@ -203,7 +196,7 @@ void PluginProcessor::processBlock(juce::AudioBuffer<float>& buffer,
   for (int ch = 0; ch < numChannels; ++ch) {
     const float* data = buffer.getReadPointer(ch);
     for (int i = 0; i < numSamples; ++i)
-      channelFifos[ch].push(data[i]);
+      channelFifos[static_cast<size_t>(ch)].push(data[i]);
   }
 }
 
@@ -240,15 +233,9 @@ void PluginProcessor::setStateInformation(const void* data, int sizeInBytes) {
   // Write slot AFTER state is restored so we use the correct voice group.
   // This is the reliable initialization point — state is fully loaded here.
   stateRestored = true;
-  if (sharedMemory.isOpen()) {
-    const int rawIdx = parameters.voiceGroup.getIndex();
-    if (rawIdx > 0) {
-      const int groupId = rawIdx - 1;
-      float zeroRms[kChannelCount]{};
-      float zeroFft[kFftBinCount]{};
-      sharedMemory.writeSlot(groupId, groupId, true, zeroRms, zeroFft);
-    }
-  }
+  const int groupId = groupIdFromChoiceIndex(parameters.voiceGroup.getIndex());
+  if (groupId != kNoGroup)
+    reinitSlot(groupId);
 }
 
 }  // namespace surround_vis

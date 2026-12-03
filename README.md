@@ -1,4 +1,4 @@
-![Build](https://github.com/<username>/<repo>/actions/workflows/build.yml/badge.svg)
+![Build](https://github.com/justdanyuen/SV2/actions/workflows/build.yml/badge.svg)
 
 # SV2 — Surround Vocal Spectrum Visualizer
 
@@ -66,6 +66,16 @@ Plugins are automatically copied to:
 - VST3 → `~/Library/Audio/Plug-Ins/VST3/`
 - AAX → `/Library/Application Support/Avid/Audio/Plug-Ins/`
 
+### Running the tests
+
+```bash
+cmake --preset default-with-tests
+cmake --build --preset default-with-tests
+ctest --preset default-with-tests
+```
+
+The tests cover the voice-group mapping, state save/restore, the shared-memory seqlock and the sample FIFO. They don't need a DAW or an audio device.
+
 ---
 
 ## Session Setup
@@ -91,10 +101,12 @@ SV2 uses a **satellite/master** pattern via cross-process shared memory:
 
 ```
 Soprano Aux → [SV2 Satellite, slot 0] ─┐
-Mezzo Aux   → [SV2 Satellite, slot 1] ─┤→ /tmp/sv2_shared.bin → [SV2 Master] → UI
+Mezzo Aux   → [SV2 Satellite, slot 1] ─┤→ sv2_shared.bin → [SV2 Master] → UI
 Alto Aux    → [SV2 Satellite, slot 2] ─┘
 ...
 ```
+
+The shared file lives in JUCE's temp directory: `~/Library/Caches/SV2/sv2_shared.bin` on macOS and `%TEMP%\sv2_shared.bin` on Windows.
 
 Each satellite instance writes its 6-channel RMS levels and 1024-bin FFT data to a memory-mapped file. The master instance reads all slots and renders the combined visualization. A sequence lock (seqlock) ensures thread-safe reads and writes without blocking the audio thread.
 
@@ -132,6 +144,7 @@ SV2/
 │       ├── PluginEditor.cpp          # UI and controls
 │       ├── SurroundVisualizerComponent.cpp  # Polar field drawing
 │       └── SpectrumVisualizerComponent.cpp  # Spectrum drawing
+├── test/source/                      # GoogleTest unit tests
 └── libs/
     └── juce/                         # JUCE 8.0.12 (via CPM)
 ```

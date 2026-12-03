@@ -12,6 +12,19 @@ enum class VoiceGroup : int {
   Count    = 6
 };
 
+// The voice-group dropdown starts with a "-- Select Group --" placeholder at
+// choice index 0, so Soprano is choice 1 but shared-memory group 0.
+inline constexpr int kNoGroup = -1;
+
+// Converts a voiceGroup choice index to a shared-memory group id
+// (0 = Soprano ... 5 = Bass). Returns kNoGroup for the placeholder or an
+// out-of-range index.
+constexpr int groupIdFromChoiceIndex(int choiceIndex) noexcept {
+  constexpr int groupCount = static_cast<int>(VoiceGroup::Count);
+  return (choiceIndex >= 1 && choiceIndex <= groupCount) ? choiceIndex - 1
+                                                         : kNoGroup;
+}
+
 struct Parameters {
   explicit Parameters(juce::AudioProcessor&);
 

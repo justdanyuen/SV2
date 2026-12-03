@@ -21,7 +21,7 @@ void SpectrumVisualizerComponent::tick() {
     PluginProcessor::GroupSnapshot snap;
     if (svProcessor.readGroupSnapshot(gi, snap) && snap.enabled) {
       anyReal = true;
-      auto& g  = groups[gi];
+      auto& g  = groups[static_cast<size_t>(gi)];
       g.enabled  = true;
       g.colorId  = snap.colorId;
       g.lfeLevel = snap.rms[3];
@@ -35,7 +35,7 @@ void SpectrumVisualizerComponent::tick() {
     } else {
       // Slot went stale — decay bins to zero so the curve fades out
       // rather than freezing at its last value.
-      auto& grp = groups[gi];
+      auto& grp = groups[static_cast<size_t>(gi)];
       bool anyNonZero = false;
       for (int b = 0; b < kFftBinCount; ++b) {
         grp.smoothBins[b] *= 0.96f;
@@ -98,11 +98,11 @@ void SpectrumVisualizerComponent::generateTestData() {
   const float baseLfe[kGroupCount] = {.04f,.12f,.08f,.16f,.22f,.38f};
 
   for (int gi = 0; gi < kGroupCount; ++gi) {
-    auto& g   = groups[gi];
+    auto& g   = groups[static_cast<size_t>(gi)];
     g.enabled = true;
     g.colorId = gi;
 
-    const float lw = 0.10f * std::sin(testPhase * 1.3f + gi * 0.8f);
+    const float lw = 0.10f * std::sin(testPhase * 1.3f + static_cast<float>(gi) * 0.8f);
     g.lfeLevel = juce::jlimit(0.f, 1.f, baseLfe[gi] + lw);
 
     for (int b = 0; b < kFftBinCount; ++b) {
@@ -114,8 +114,8 @@ void SpectrumVisualizerComponent::generateTestData() {
       const float amp  = amps[gi];
       const float v1   = amp * std::exp(-std::pow((freq - p1) / (p1 * 0.6f), 2.f));
       const float v2   = amp * 0.45f * std::exp(-std::pow((freq - p2) / (p2 * 0.5f), 2.f));
-      const float breath = 0.20f * std::sin(testPhase * 0.5f + gi * 1.1f);
-      const float wobble = 0.08f * std::sin(testPhase * 1.5f + gi * 0.9f + b * 0.05f);
+      const float breath = 0.20f * std::sin(testPhase * 0.5f + static_cast<float>(gi) * 1.1f);
+      const float wobble = 0.08f * std::sin(testPhase * 1.5f + static_cast<float>(gi) * 0.9f + static_cast<float>(b) * 0.05f);
       const float raw  = juce::jlimit(0.f, 1.f, (v1 + v2) * (1.f + breath) + wobble);
       g.bins[b] = raw;
       if (g.smoothBins[b] < 0.001f)
@@ -184,15 +184,15 @@ void SpectrumVisualizerComponent::drawInto(juce::Graphics& g,
     };
     const float amps[kGroupCount] = {.70f,.65f,.60f,.55f,.50f,.60f};
     for (int gi = 0; gi < kGroupCount; ++gi) {
-      auto& grp = groups[gi];
-      const float breath = 0.20f * std::sin(t * 0.5f + gi * 1.1f);
+      auto& grp = groups[static_cast<size_t>(gi)];
+      const float breath = 0.20f * std::sin(t * 0.5f + static_cast<float>(gi) * 1.1f);
       for (int b = 0; b < kFftBinCount; ++b) {
         const float binHz = static_cast<float>(cachedSampleRate) / (2.f * kFftBinCount);
         const float freq  = juce::jmax(20.f, static_cast<float>(b) * binHz);
         const float p1 = peaks[gi][0], p2 = peaks[gi][1], amp = amps[gi];
         const float v1 = amp * std::exp(-std::pow((freq-p1)/(p1*.6f),2.f));
         const float v2 = amp*.45f*std::exp(-std::pow((freq-p2)/(p2*.5f),2.f));
-        const float wobble = 0.08f * std::sin(t * 1.5f + gi * 0.9f + b * 0.05f);
+        const float wobble = 0.08f * std::sin(t * 1.5f + static_cast<float>(gi) * 0.9f + static_cast<float>(b) * 0.05f);
         const float raw = juce::jlimit(0.f, 1.f, (v1+v2)*(1.f+breath)+wobble);
         grp.bins[b] = raw;
         if (grp.smoothBins[b] < 0.001f)
@@ -301,7 +301,7 @@ void SpectrumVisualizerComponent::drawCurves(juce::Graphics& g,
   }
 
   for (int gi = 0; gi < kGroupCount; ++gi) {
-    const auto& grp = groups[gi];
+    const auto& grp = groups[static_cast<size_t>(gi)];
     if (!grp.enabled) continue;
 
     const juce::Colour col = groupColour(grp.colorId);
@@ -338,8 +338,8 @@ void SpectrumVisualizerComponent::drawLegend(juce::Graphics& g,
   const float itemW = a.getWidth() / static_cast<float>(kGroupCount);
   g.setFont(juce::Font(juce::FontOptions().withHeight(10.f)));
   for (int gi = 0; gi < kGroupCount; ++gi) {
-    if (!groups[gi].enabled) continue;
-    const float x = a.getX() + itemW * gi;
+    if (!groups[static_cast<size_t>(gi)].enabled) continue;
+    const float x = a.getX() + itemW * static_cast<float>(gi);
     const juce::Colour col = groupColour(gi);
     g.setColour(col);
     g.fillRect(x + 4.f, a.getCentreY() - 4.f, 10.f, 8.f);

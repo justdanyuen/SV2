@@ -116,7 +116,6 @@ target_sources(SV2Plugin
     surround_visualizer/source/Parameters.cpp
     surround_visualizer/source/PluginProcessor.cpp
     surround_visualizer/source/PluginEditor.cpp
-    surround_visualizer/source/JsonSerializer.cpp
     surround_visualizer/source/SurroundVisualizerComponent.cpp
     surround_visualizer/source/SpectrumVisualizerComponent.cpp
 )
@@ -128,13 +127,8 @@ target_include_directories(SV2Plugin
 )
 
 # -------------------------------------------------------------------------
-# Optional: tests and examples (mirrors original tremolo project structure)
+# Optional: unit tests (GoogleTest)
 # -------------------------------------------------------------------------
-option(BUILD_EXAMPLES "Build example apps" OFF)
-if(BUILD_EXAMPLES)
-  add_subdirectory(examples)
-endif()
-
 option(BUILD_TESTS "Build automated tests" OFF)
 if(BUILD_TESTS)
   enable_testing()

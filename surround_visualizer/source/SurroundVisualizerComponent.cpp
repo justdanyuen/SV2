@@ -24,7 +24,7 @@ void SurroundVisualizerComponent::tick() {
       PluginProcessor::GroupSnapshot snap;
       if (svProcessor.readGroupSnapshot(gi, snap) && snap.enabled) {
         anyReal = true;
-        auto& g = groups[gi];
+        auto& g = groups[static_cast<size_t>(gi)];
         g.enabled = true;
         g.colorId = snap.colorId;
         // Smooth raw RMS values to avoid choppy polar curve movement.
@@ -52,7 +52,7 @@ void SurroundVisualizerComponent::tick() {
         }
       } else {
         // Slot stale — decay RMS toward zero so curve fades out cleanly.
-        auto& g = groups[gi];
+        auto& g = groups[static_cast<size_t>(gi)];
         bool anyNonZero = false;
         for (int ch = 0; ch < 5; ++ch) {
           g.dirRms[ch] *= 0.92f;
@@ -98,21 +98,21 @@ void SurroundVisualizerComponent::generateTestData() {
   const float baseLfe[kGroupCount] = {.08f,.18f,.12f,.22f,.28f,.45f};
 
   for (int gi = 0; gi < kGroupCount; ++gi) {
-    auto& g   = groups[gi];
+    auto& g   = groups[static_cast<size_t>(gi)];
     g.enabled = true;
     g.colorId = gi;
 
     // Primary slow breath — each group breathes at a slightly different rate
-    const float breath = 0.30f * std::sin(testPhase * 0.6f + gi * 1.1f);
+    const float breath = 0.30f * std::sin(testPhase * 0.6f + static_cast<float>(gi) * 1.1f);
 
     // Secondary faster shimmer per channel for spatial movement
     for (int ch = 0; ch < 5; ++ch) {
-      const float shimmer = 0.15f * std::sin(testPhase * 1.8f + gi * 1.3f + ch * 0.9f);
+      const float shimmer = 0.15f * std::sin(testPhase * 1.8f + static_cast<float>(gi) * 1.3f + static_cast<float>(ch) * 0.9f);
       g.dirRms[ch] = juce::jlimit(0.05f, 1.f, baseRms[gi][ch] + breath + shimmer);
     }
 
     // LFE pulses slower and more dramatically
-    const float lfePulse = 0.20f * std::sin(testPhase * 0.4f + gi * 0.7f);
+    const float lfePulse = 0.20f * std::sin(testPhase * 0.4f + static_cast<float>(gi) * 0.7f);
     g.lfeRms = juce::jlimit(0.05f, 1.f, baseLfe[gi] + lfePulse);
     if (g.lfeSmooth < 0.001f)
       g.lfeSmooth = g.lfeRms;
@@ -154,13 +154,13 @@ void SurroundVisualizerComponent::paint(juce::Graphics& g) {
     };
 
     for (int gi = 0; gi < kGroupCount; ++gi) {
-      auto& grp = groups[gi];
-      const float breath = 0.28f * std::sin(t * 0.7f + gi * 1.1f);
+      auto& grp = groups[static_cast<size_t>(gi)];
+      const float breath = 0.28f * std::sin(t * 0.7f + static_cast<float>(gi) * 1.1f);
       for (int ch = 0; ch < 5; ++ch) {
-        const float sh = 0.12f * std::sin(t * 2.1f + gi * 1.3f + ch * 0.9f);
+        const float sh = 0.12f * std::sin(t * 2.1f + static_cast<float>(gi) * 1.3f + static_cast<float>(ch) * 0.9f);
         grp.dirRms[ch] = juce::jlimit(0.05f, 1.f, baseDir[gi][ch] + breath + sh);
       }
-      const float lp = 0.18f * std::sin(t * 0.4f + gi * 0.7f);
+      const float lp = 0.18f * std::sin(t * 0.4f + static_cast<float>(gi) * 0.7f);
       grp.lfeRms    = juce::jlimit(0.05f, 1.f, baseLfe[gi] + lp);
       grp.lfeSmooth = grp.lfeSmooth * 0.75f + grp.lfeRms * 0.25f;
     }
@@ -225,13 +225,13 @@ void SurroundVisualizerComponent::drawInto(juce::Graphics& g,
       {.14f,.14f,.32f,.18f,.22f},
     };
     for (int gi = 0; gi < kGroupCount; ++gi) {
-      auto& grp = groups[gi];
-      const float breath = 0.28f * std::sin(t * 0.7f + gi * 1.1f);
+      auto& grp = groups[static_cast<size_t>(gi)];
+      const float breath = 0.28f * std::sin(t * 0.7f + static_cast<float>(gi) * 1.1f);
       for (int ch = 0; ch < 5; ++ch) {
-        const float sh = 0.12f * std::sin(t * 2.1f + gi * 1.3f + ch * 0.9f);
+        const float sh = 0.12f * std::sin(t * 2.1f + static_cast<float>(gi) * 1.3f + static_cast<float>(ch) * 0.9f);
         grp.dirRms[ch] = juce::jlimit(0.05f, 1.f, baseDir[gi][ch] + breath + sh);
       }
-      const float lp = 0.18f * std::sin(t * 0.4f + gi * 0.7f);
+      const float lp = 0.18f * std::sin(t * 0.4f + static_cast<float>(gi) * 0.7f);
       grp.lfeRms    = juce::jlimit(0.05f, 1.f, baseLfe[gi] + lp);
       grp.lfeSmooth = grp.lfeSmooth * 0.75f + grp.lfeRms * 0.25f;
     }
@@ -386,7 +386,7 @@ void SurroundVisualizerComponent::drawPolarCurves(juce::Graphics& g,
                                                    float cx, float cy,
                                                    float maxR) const {
   for (int gi = 0; gi < kGroupCount; ++gi) {
-    const auto& grp = groups[gi];
+    const auto& grp = groups[static_cast<size_t>(gi)];
     if (!grp.enabled) continue;
 
     const juce::Colour col = groupColour(grp.colorId);
@@ -518,7 +518,7 @@ void SurroundVisualizerComponent::drawLfeMeterStrip(juce::Graphics& g,
     const auto& grp = groups[static_cast<size_t>(gi)];
     if (!grp.enabled) continue;
 
-    const float x = padX + gi * (barW + 3.f);
+    const float x = padX + static_cast<float>(gi) * (barW + 3.f);
     const float barInnerH = stripH - 4.f;
     const float barY      = stripY + 2.f;
 
@@ -572,7 +572,7 @@ juce::Colour SurroundVisualizerComponent::groupColour(int id) {
 }
 
 float SurroundVisualizerComponent::polarLevel(int gi, float ang) const {
-  const auto& grp = groups[gi];
+  const auto& grp = groups[static_cast<size_t>(gi)];
   float tw = 0.f, tl = 0.f;
   for (int si = 0; si < 5; ++si) {
     float diff = ang - DIR_ANGLES[si];

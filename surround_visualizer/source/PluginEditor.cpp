@@ -95,7 +95,7 @@ void PluginEditor::buildControls() {
     const int selId    = instanceSelector.getSelectedId();
     const int paramIdx = selId - 1;  // 0=placeholder, 1=Soprano ... 6=Bass
     svProcessor.getParameterRefs().voiceGroup.setValueNotifyingHost(
-        svProcessor.getParameterRefs().voiceGroup.convertTo0to1(paramIdx));
+        svProcessor.getParameterRefs().voiceGroup.convertTo0to1(static_cast<float>(paramIdx)));
     if (selId > 1) {
       const int groupIdx = selId - 2;  // 0=Soprano ... 5=Bass for colour
       const juce::Colour col = groupColour(groupIdx);
@@ -166,7 +166,7 @@ void PluginEditor::buildControls() {
 
   // Per-slot display columns (read-only status)
   for (int gi = 0; gi < kGroupCount; ++gi) {
-    auto& gc = groupControls[gi];
+    auto& gc = groupControls[static_cast<size_t>(gi)];
     const juce::Colour col = groupColour(gi);
 
     gc.groupSelector.addItem("Soprano",  1);
@@ -314,11 +314,13 @@ void PluginEditor::paint(juce::Graphics& g) {
   const float colW = static_cast<float>(getWidth()) / kGroupCount;
   for (int gi = 0; gi < kGroupCount; ++gi) {
     g.setColour(groupColour(gi).withAlpha(0.15f));
-    g.fillRect(static_cast<int>(colW * gi), ctrlY,
+    g.fillRect(static_cast<int>(colW * static_cast<float>(gi)), ctrlY,
                static_cast<int>(colW), kCtrlH);
   }
 
-  // Debug status — shows both write side and read side for Alto (slot 2)
+  // Debug status — shows both write side and read side for Alto (slot 2).
+  // Debug builds only, so release builds don't show it.
+#if JUCE_DEBUG
   {
     const int   wGroup = svProcessor.dbgLastGroupId.load(std::memory_order_relaxed);
     const bool  wEn    = svProcessor.dbgLastEnabled.load(std::memory_order_relaxed);
@@ -339,6 +341,7 @@ void PluginEditor::paint(juce::Graphics& g) {
     g.drawText(txt, 4, getHeight() - 14, getWidth() - 8, 12,
                juce::Justification::centredLeft);
   }
+#endif
 }
 
 // =========================================================================

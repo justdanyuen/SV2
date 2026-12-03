@@ -40,16 +40,14 @@ public:
   static constexpr juce::int64 kFileSize =
       static_cast<juce::int64>(sizeof(SharedMemoryLayout));
 
-  bool open() {
-    auto file = getSharedFile();
+  // Opens (creating if needed) the shared file. Tests pass their own file so
+  // they don't touch the one real plugin instances use.
+  bool open(const juce::File& file = getSharedFile()) {
     if (!file.existsAsFile()) {
       juce::FileOutputStream out{file};
       if (out.failedToOpen()) return false;
       std::vector<uint8_t> zeros(static_cast<size_t>(kFileSize), 0);
       out.write(zeros.data(), zeros.size());
-    } else {
-      // Zero out stale slot timestamps so old data doesn't appear active
-      // on first open before any satellites have written.
     }
     mappedFile = std::make_unique<juce::MemoryMappedFile>(
         file, juce::MemoryMappedFile::AccessMode::readWrite, false);
